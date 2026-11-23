@@ -879,6 +879,62 @@ RSpec.describe Message do
     end
   end
 
+  describe 'assigning an unassigned conversation to the replying agent' do
+    let(:account) { create(:account) }
+    let(:inbox) { create(:inbox, account: account, enable_auto_assignment: false) }
+    let(:agent) { create(:user, account: account, role: :agent) }
+    let(:conversation) { create(:conversation, account: account, inbox: inbox, assignee: nil) }
+
+    before { create(:inbox_member, user: agent, inbox: inbox) }
+
+    after { Current.reset }
+
+    it 'assigns the conversation to the agent who sent a public reply' do
+      create(:message, message_type: :outgoing, conversation: conversation, sender: agent)
+
+      expect(conversation.reload.assignee).to eq(agent)
+    end
+
+    it 'leaves the conversation unassigned on a private note' do
+      create(:message, message_type: :outgoing, private: true, conversation: conversation, sender: agent)
+
+      expect(conversation.reload.assignee).to be_nil
+    end
+
+    it 'keeps the current assignee' do
+      owner = create(:user, account: account, role: :agent)
+      conversation.update!(assignee: owner)
+
+      create(:message, message_type: :outgoing, conversation: conversation, sender: agent)
+
+      expect(conversation.reload.assignee).to eq(owner)
+    end
+
+    it 'leaves the conversation unassigned on an incoming message' do
+      create(:message, message_type: :incoming, conversation: conversation)
+
+      expect(conversation.reload.assignee).to be_nil
+    end
+
+    context 'when the inbox holds assignment outside working hours' do
+      let(:inbox) do
+        create(:inbox, account: account, enable_auto_assignment: false, working_hours_enabled: true,
+                       restrict_assignment_to_working_hours: true)
+      end
+
+      # Sunday: the factory's week is closed on weekends.
+      around { |example| travel_to(Time.utc(2026, 11, 8, 12)) { example.run } }
+
+      it 'sends the reply and leaves the conversation unassigned' do
+        Current.user = agent
+
+        expect { create(:message, message_type: :outgoing, conversation: conversation, sender: agent) }
+          .to change(conversation.messages, :count).by(1)
+        expect(conversation.reload.assignee).to be_nil
+      end
+    end
+  end
+
   describe '#waiting since' do
     let(:conversation) { create(:conversation) }
     let(:agent) { create(:user, account: conversation.account) }

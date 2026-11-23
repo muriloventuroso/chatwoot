@@ -454,6 +454,7 @@ class Message < ApplicationRecord
     # rails issue with order of active record callbacks being executed https://github.com/rails/rails/issues/20911
     reopen_conversation
     mark_pending_conversation_as_open_for_human_response
+    assign_conversation_to_replying_agent
     set_conversation_activity
     dispatch_create_events
     send_reply
@@ -648,6 +649,19 @@ class Message < ApplicationRecord
 
   def captain_pending_conversation?
     false
+  end
+
+  # An agent answering the contact on a conversation nobody owns takes it. The inbox's
+  # takeover and working-hours rules still apply: when they turn the claim away, the reply
+  # stays sent and the conversation stays unassigned.
+  def assign_conversation_to_replying_agent
+    return unless human_response? && sender.is_a?(User)
+    return if private?
+    return if conversation.assigned_entity.present?
+
+    conversation.update!(assignee: sender)
+  rescue CustomExceptions::Conversation::AlreadyAssigned, CustomExceptions::Conversation::OutsideWorkingHours
+    conversation.reload
   end
 
   def reopen_resolved_conversation
