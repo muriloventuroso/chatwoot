@@ -129,11 +129,12 @@ RSpec.describe 'Api::V2::Accounts::LiveReports', type: :request do
 
         response_data = response.parsed_body
         expect(response_data.size).to eq(2)
+        # The agent reply on each group's unassigned conversation assigns it to that agent.
         expect(response_data).to include(
-          { 'team_id' => nil, 'open' => 2, 'unattended' => 1, 'unassigned' => 1 }
+          { 'team_id' => nil, 'open' => 2, 'unattended' => 1, 'unassigned' => 0 }
         )
         expect(response_data).to include(
-          { 'team_id' => team.id, 'open' => 3, 'unattended' => 2, 'unassigned' => 3 }
+          { 'team_id' => team.id, 'open' => 3, 'unattended' => 2, 'unassigned' => 2 }
         )
       end
     end
