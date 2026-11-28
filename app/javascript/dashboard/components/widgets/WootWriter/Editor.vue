@@ -638,11 +638,11 @@ function emitOnChange() {
 }
 
 function isEnterToSendEnabled() {
-  return isEditorHotKeyEnabled('enter');
+  return isEditorHotKeyEnabled('enter', props.channelType);
 }
 
 function isCmdPlusEnterToSendEnabled() {
-  return isEditorHotKeyEnabled('cmd_enter');
+  return isEditorHotKeyEnabled('cmd_enter', props.channelType);
 }
 
 function onImageInsertInEditor(fileUrl) {

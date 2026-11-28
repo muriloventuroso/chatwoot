@@ -1,6 +1,7 @@
 import { computed } from 'vue';
 import { useStore, useStoreGetters } from 'dashboard/composables/store';
 import wootConstants from 'dashboard/constants/globals';
+import { INBOX_TYPES } from 'dashboard/helper/inbox';
 
 export const DEFAULT_CONVERSATION_SIDEBAR_ITEMS_ORDER = Object.freeze([
   { name: 'scheduled_messages' },
@@ -110,11 +111,14 @@ const fetchSignatureFlagFromUISettings = (channelType, uiSettings) => {
 
 /**
  * Checks if a specific editor hotkey is enabled.
+ * Email inboxes always send with Cmd/Ctrl + Enter, whatever the agent's preference.
  * @param {string} key - The key to check.
  * @param {Object} uiSettings - Reactive UI settings object.
+ * @param {string} [channelType] - Channel type of the inbox the editor sends to.
  * @returns {boolean} True if the hotkey is enabled, otherwise false.
  */
-const isEditorHotKeyEnabled = (key, uiSettings) => {
+const isEditorHotKeyEnabled = (key, uiSettings, channelType) => {
+  if (channelType === INBOX_TYPES.EMAIL) return key === 'cmd_enter';
   const {
     editor_message_key: editorMessageKey,
     enter_to_send_enabled: enterToSendEnabled,
@@ -165,6 +169,7 @@ export function useUISettings() {
       setSignatureFlagForInbox(channelType, value, updateUISettings),
     fetchSignatureFlagFromUISettings: channelType =>
       fetchSignatureFlagFromUISettings(channelType, uiSettings),
-    isEditorHotKeyEnabled: key => isEditorHotKeyEnabled(key, uiSettings),
+    isEditorHotKeyEnabled: (key, channelType) =>
+      isEditorHotKeyEnabled(key, uiSettings, channelType),
   };
 }

@@ -123,6 +123,14 @@ describe('useUISettings', () => {
     expect(isEditorHotKeyEnabled('cmd_enter')).toBe(false);
   });
 
+  it('always uses cmd_enter to send in email inboxes', () => {
+    getUISettingsMock.value.editor_message_key = 'enter';
+    const { isEditorHotKeyEnabled } = useUISettings();
+    expect(isEditorHotKeyEnabled('enter', 'Channel::Email')).toBe(false);
+    expect(isEditorHotKeyEnabled('cmd_enter', 'Channel::Email')).toBe(true);
+    expect(isEditorHotKeyEnabled('enter', 'Channel::Whatsapp')).toBe(true);
+  });
+
   it('handles non-existent keys', () => {
     const {
       isContactSidebarItemOpen,

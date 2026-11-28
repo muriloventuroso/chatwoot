@@ -545,7 +545,7 @@ export default {
       if (this.isPrivate) {
         sendMessageText = this.$t('CONVERSATION.REPLYBOX.CREATE');
       }
-      const keyLabel = this.isEditorHotKeyEnabled('cmd_enter')
+      const keyLabel = this.isEditorHotKeyEnabled('cmd_enter', this.channelType)
         ? `(${this.shortcutKey})`
         : '(↵)';
       return `${sendMessageText} ${keyLabel}`;
@@ -1006,7 +1006,7 @@ export default {
         !this.showScheduledMessageModal &&
         !this.showMacrosMenu &&
         this.isFocused &&
-        this.isEditorHotKeyEnabled(selectedKey)
+        this.isEditorHotKeyEnabled(selectedKey, this.channelType)
       );
     },
     applySignatureToMessage(message) {

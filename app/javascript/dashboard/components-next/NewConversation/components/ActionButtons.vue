@@ -151,7 +151,9 @@ const { onFileUpload } = useFileUpload({
 });
 
 const sendButtonLabel = computed(() => {
-  const keyCode = isEditorHotKeyEnabled('cmd_enter') ? '⌘ + ↵' : '↵';
+  const keyCode = isEditorHotKeyEnabled('cmd_enter', props.channelType)
+    ? '⌘ + ↵'
+    : '↵';
   return t('COMPOSE_NEW_CONVERSATION.FORM.ACTION_BUTTONS.SEND', {
     keyCode,
   });
@@ -161,7 +163,7 @@ const keyboardEvents = {
   Enter: {
     action: () => {
       if (
-        isEditorHotKeyEnabled('enter') &&
+        isEditorHotKeyEnabled('enter', props.channelType) &&
         isRegularMessageMode.value &&
         !props.isDropdownActive
       ) {
@@ -172,7 +174,7 @@ const keyboardEvents = {
   '$mod+Enter': {
     action: () => {
       if (
-        isEditorHotKeyEnabled('cmd_enter') &&
+        isEditorHotKeyEnabled('cmd_enter', props.channelType) &&
         isRegularMessageMode.value &&
         !props.isDropdownActive
       ) {
