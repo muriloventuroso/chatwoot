@@ -56,6 +56,23 @@ describe Notification::EmailNotificationService do
       end
     end
 
+    context 'when the notification comes from a project' do
+      let(:task) { create(:project_task, project: create(:project, account: account)) }
+      let(:notification) { create(:notification, notification_type: :project_task_due, user: agent, account: account, primary_actor: task) }
+
+      before do
+        agent.notification_settings.find_by(account_id: account.id).update!(selected_email_flags: [:email_project_task_due])
+        allow(AgentNotifications::ProjectNotificationsMailer).to receive(:with).and_return(mailer)
+        allow(mailer).to receive(:public_send).and_return(mailer_action)
+        allow(mailer_action).to receive(:deliver_later)
+      end
+
+      it 'sends it through the project mailer' do
+        described_class.new(notification: notification).perform
+        expect(mailer).to have_received(:public_send).with('project_task_due', task, agent, nil)
+      end
+    end
+
     context 'when user is not subscribed to notification type' do
       before do
         notification_setting = agent.notification_settings.find_by(account_id: account.id)

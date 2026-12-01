@@ -87,6 +87,36 @@ describe Notification::PushNotificationService do
       end
     end
 
+    context 'when the notification comes from a project' do
+      let(:project) { create(:project, account: account) }
+      let(:task) { create(:project_task, project: project) }
+
+      before do
+        user.notification_settings.find_by(account_id: account.id)
+            .update!(selected_push_flags: [:push_project_task_comment, :push_project_member_added])
+      end
+
+      it 'opens the task over its project board' do
+        notification = create(:notification, user: user, account: account, primary_actor: task, notification_type: 'project_task_comment')
+        with_modified_env VAPID_PUBLIC_KEY: 'test' do
+          described_class.new(notification: notification).perform
+
+          pushed = JSON.parse(pushed_payloads.first[:message])
+          expect(pushed['url']).to end_with("/app/accounts/#{account.id}/projects/#{project.id}?task=#{task.id}")
+          expect(pushed['tag']).to eq("project_task_comment_#{task.id}_#{notification.id}")
+        end
+      end
+
+      it 'opens the project for membership notifications' do
+        notification = create(:notification, user: user, account: account, primary_actor: project, notification_type: 'project_member_added')
+        with_modified_env VAPID_PUBLIC_KEY: 'test' do
+          described_class.new(notification: notification).perform
+
+          expect(JSON.parse(pushed_payloads.first[:message])['url']).to end_with("/app/accounts/#{account.id}/projects/#{project.id}")
+        end
+      end
+    end
+
     context 'when the notification comes from a conversation' do
       let(:conversation) { create(:conversation, account: account) }
       let(:conversation_notification) do

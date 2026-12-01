@@ -33,7 +33,11 @@
       "NOTIFICATIONS": {
         "TYPES": {
           "INTERNAL_CHAT_MENTION": "Você foi mencionado no chat interno",
-          "INTERNAL_CHAT_NEW_MESSAGE": "Uma nova mensagem direta no chat interno"
+          "INTERNAL_CHAT_NEW_MESSAGE": "Uma nova mensagem direta no chat interno",
+          "PROJECT_TASK_ASSIGNMENT": "Uma tarefa de projeto é atribuída a mim",
+          "PROJECT_TASK_COMMENT": "Novo comentário em tarefa de projeto que é minha ou que criei",
+          "PROJECT_TASK_DUE": "Minha tarefa de projeto vence hoje ou está atrasada",
+          "PROJECT_MEMBER_ADDED": "Sou adicionado a um projeto"
         }
       }
     },

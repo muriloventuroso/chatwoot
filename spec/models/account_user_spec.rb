@@ -26,6 +26,14 @@ RSpec.describe AccountUser do
     end
   end
 
+  it 'turns on email and push for every project notification' do
+    setting = account_user.user.notification_settings.first
+    expect(setting.selected_email_flags).to include(:email_project_task_assignment, :email_project_task_comment,
+                                                    :email_project_task_due, :email_project_member_added)
+    expect(setting.selected_push_flags).to include(:push_project_task_assignment, :push_project_task_comment,
+                                                   :push_project_task_due, :push_project_member_added)
+  end
+
   describe 'permissions' do
     it 'returns the right permissions' do
       expect(account_user.permissions).to eq(['agent'])

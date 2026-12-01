@@ -110,6 +110,11 @@ es:
     notification_title:
       internal_chat_mention: Le mencionaron en %{name}
       internal_chat_new_message: Mensaje nuevo de %{name}
+      project_task_assignment: "Tarea asignada a ti: %{title}"
+      project_task_comment: "Nuevo comentario en %{title}"
+      project_task_due: "La tarea vence hoy: %{title}"
+      project_task_overdue: "Tarea vencida: %{title}"
+      project_member_added: "Te agregaron al proyecto %{name}"
   conversations:
     activity:
       group_participants:
@@ -253,3 +258,20 @@ es:
         DISPLAY_MANIFEST:
           title: 'Metadatos de Chatwoot'
           description: 'Muestra los favicons predeterminados de Chatwoot y los avisos de actualización.'
+  mailer:
+    agent_notifications:
+      project_task_assignment:
+        subject: "%{agent_name}, se te asignó una tarea: %{task_title}"
+        body: 'La tarea <strong>%{task_title}</strong> del proyecto <strong>%{project_name}</strong> se te asignó.'
+      project_task_comment:
+        subject: "%{agent_name}, nuevo comentario en %{task_title}"
+        body: '<strong>%{actor_name}</strong> comentó en la tarea <strong>%{task_title}</strong> del proyecto <strong>%{project_name}</strong>:'
+      project_task_due:
+        subject: "%{agent_name}, la tarea %{task_title} vence hoy"
+        body: 'La tarea <strong>%{task_title}</strong> del proyecto <strong>%{project_name}</strong> vence hoy (%{due_date}).'
+      project_task_overdue:
+        subject: "%{agent_name}, la tarea %{task_title} está vencida"
+        body: 'La tarea <strong>%{task_title}</strong> del proyecto <strong>%{project_name}</strong> venció el %{due_date} y sigue abierta.'
+      project_member_added:
+        subject: "%{agent_name}, te agregaron al proyecto %{project_name}"
+        body: '<strong>%{actor_name}</strong> te agregó al proyecto <strong>%{project_name}</strong>.'

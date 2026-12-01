@@ -42,13 +42,18 @@ class Notification::PushNotificationService
     }
   end
 
-  # The dashboard addresses conversations by display_id and internal chat channels by id.
+  def project?
+    Notification::PROJECT_NOTIFICATION_TYPES.include?(notification.notification_type)
+  end
+
+  # The dashboard addresses conversations by display_id; internal chat channels, projects and tasks by id.
   def push_actor_id
-    internal_chat? ? primary_actor.id : primary_actor.display_id
+    internal_chat? || project? ? primary_actor.id : primary_actor.display_id
   end
 
   def push_url
     return internal_chat_url if internal_chat?
+    return project_url if project?
 
     app_account_conversation_url(account_id: primary_actor.account_id, id: primary_actor.display_id)
   end
@@ -58,6 +63,13 @@ class Notification::PushNotificationService
   def internal_chat_url
     segment = primary_actor.dm? ? 'dm' : 'channels'
     "#{ENV.fetch('FRONTEND_URL', nil)}/app/accounts/#{primary_actor.account_id}/internal-chat/#{segment}/#{primary_actor.id}"
+  end
+
+  # Task notifications open the task over its project's board.
+  def project_url
+    return "#{app_account_url(primary_actor.account_id)}/projects/#{primary_actor.id}" if primary_actor.is_a?(Project)
+
+    "#{app_account_url(primary_actor.account_id)}/projects/#{primary_actor.project_id}?task=#{primary_actor.id}"
   end
 
   def can_send_browser_push?(subscription)

@@ -39,7 +39,11 @@
   "NOTIFICATIONS_PAGE": {
     "TYPE_LABEL": {
       "internal_chat_mention": "Mención",
-      "internal_chat_new_message": "Mensaje directo"
+      "internal_chat_new_message": "Mensaje directo",
+      "project_task_assignment": "Tarea asignada",
+      "project_task_comment": "Comentario en tarea",
+      "project_task_due": "Vencimiento de tarea",
+      "project_member_added": "Agregado al proyecto"
     }
   },
   "COMMAND_BAR": {

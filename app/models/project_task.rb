@@ -41,6 +41,7 @@ class ProjectTask < ApplicationRecord
 
   has_many :subtasks, class_name: 'ProjectTask', foreign_key: :parent_task_id, inverse_of: :parent_task, dependent: :destroy
   has_many :comments, class_name: 'ProjectTaskComment', dependent: :destroy
+  has_many :notifications, as: :primary_actor, dependent: :destroy_async
 
   has_many_attached :attachments
 
@@ -59,9 +60,20 @@ class ProjectTask < ApplicationRecord
   before_validation :sync_status_from_column
   before_save :sync_completed_at
   before_create :set_position, if: -> { position.to_f.zero? }
+  after_commit :notify_assignee, on: [:create, :update], if: :saved_change_to_assignee_id?
 
   scope :root, -> { where(parent_task_id: nil) }
   scope :ordered, -> { order(:position, :created_at) }
+  # Open, assigned tasks of active projects due today or yesterday: reminded on the due date and once more when overdue.
+  # shortcut: dates follow the app time zone, not the account's; switch to per-account zones if accounts span regions.
+  scope :due_reminder, lambda {
+    where.not(status: :done).where.not(assignee_id: nil).where(due_date: [Date.yesterday, Date.current])
+         .joins(:project).merge(Project.active)
+  }
+
+  def push_event_data
+    { id: id, title: title, project_id: project_id, account_id: account_id, due_date: due_date, meta: {} }
+  end
 
   def subtasks_count
     subtasks.size
@@ -85,6 +97,12 @@ class ProjectTask < ApplicationRecord
   end
 
   private
+
+  def notify_assignee
+    return if assignee.blank? || assignee == Current.user
+
+    NotificationBuilder.new(notification_type: 'project_task_assignment', user: assignee, account: account, primary_actor: self).perform
+  end
 
   def reorder_column(column_id)
     tasks = self.class.where(project_id: project_id, parent_task_id: parent_task_id, project_column_id: column_id).ordered.lock

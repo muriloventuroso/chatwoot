@@ -1,0 +1,11 @@
+<p>{{ 'mailer.common.hi' | t: 'name', user.available_name }},</p>
+
+<p>{{ body_key | t: 'actor_name', actor_name, 'task_title', task_title, 'project_name', project_name }}</p>
+
+<div style="padding: 10px 20px; margin: 5px 0 20px 0; background: #F2F3F7; border-radius: 10px; display: inline-block; font-family: 'Helvetica Neue',Tahoma,Arial,sans-serif; text-align: start; unicode-bidi: plaintext;">
+  {{ comment_content | escape | newline_to_br }}
+</div>
+
+<p>
+{{ 'mailer.common.click_here_to_get_cracking' | t: 'url', action_url }}
+</p>

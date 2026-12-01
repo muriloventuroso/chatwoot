@@ -200,11 +200,40 @@ const openInternalChatChannel = async notificationItem => {
   }
 };
 
+// Task notifications open the task over its project's board; membership ones open the project.
+const openProjectItem = async notificationItem => {
+  const { primaryActor, primaryActorType, notificationType } = notificationItem;
+
+  useTrack(INBOX_EVENTS.OPEN_CONVERSATION_VIA_INBOX, { notificationType });
+
+  try {
+    await markAndUpdateCount(notificationItem);
+    // Stale record without actor data: still mark it read, but there's nowhere to navigate.
+    if (!primaryActor) return;
+    const isTask = primaryActorType === 'ProjectTask';
+    router.push({
+      name: 'project_details',
+      params: {
+        accountId: route.params.accountId,
+        projectId: isTask ? primaryActor.projectId : primaryActor.id,
+      },
+      query: isTask ? { task: primaryActor.id } : {},
+    });
+  } catch {
+    // error
+  }
+};
+
 const openConversation = async notificationItem => {
   const { notificationType } = notificationItem;
 
   if (notificationType?.startsWith('internal_chat')) {
     openInternalChatChannel(notificationItem);
+    return;
+  }
+
+  if (notificationType?.startsWith('project_')) {
+    openProjectItem(notificationItem);
     return;
   }
 

@@ -19,4 +19,20 @@ RSpec.describe ProjectMember do
     expect(member).not_to be_valid
     expect(member.errors[:user]).to be_present
   end
+
+  describe 'membership notification' do
+    it 'notifies the added user' do
+      member = create(:project_member, project: project)
+      expect(member.user.notifications.where(notification_type: 'project_member_added', primary_actor: project)).to exist
+    end
+
+    it 'does not notify users who add themselves' do
+      user = create(:user, account: project.account)
+      Current.user = user
+      create(:project_member, project: project, user: user)
+      expect(user.notifications).to be_empty
+    ensure
+      Current.reset
+    end
+  end
 end

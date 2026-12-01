@@ -30,6 +30,7 @@ class Project < ApplicationRecord
   has_many :root_tasks, -> { where(parent_task_id: nil) }, class_name: 'ProjectTask', inverse_of: :project, dependent: nil
   # Declared after `tasks`, so the tasks are gone by the time a column checks it is empty.
   has_many :columns, -> { ordered }, class_name: 'ProjectColumn', inverse_of: :project, dependent: :destroy
+  has_many :notifications, as: :primary_actor, dependent: :destroy_async
 
   enum :status, { active: 0, completed: 1, archived: 2 }, validate: true
 
@@ -57,6 +58,10 @@ class Project < ApplicationRecord
 
   def overdue_tasks_count
     root_tasks.count { |task| !task.done? && task.due_date&.past? }
+  end
+
+  def push_event_data
+    { id: id, name: name, account_id: account_id, meta: {} }
   end
 
   def create_default_columns!

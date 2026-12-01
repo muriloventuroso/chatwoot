@@ -2,7 +2,11 @@
   "INBOX": {
     "TYPES_NEXT": {
       "INTERNAL_CHAT_MENTION": "Mencionado",
-      "INTERNAL_CHAT_NEW_MESSAGE": "Mensaje directo"
+      "INTERNAL_CHAT_NEW_MESSAGE": "Mensaje directo",
+      "PROJECT_TASK_ASSIGNMENT": "Tarea asignada",
+      "PROJECT_TASK_COMMENT": "Comentario en tarea",
+      "PROJECT_TASK_DUE": "Vencimiento de tarea",
+      "PROJECT_MEMBER_ADDED": "Agregado al proyecto"
     }
   }
 }

@@ -16,4 +16,8 @@ export const NOTIFICATION_TYPES_MAPPING = {
   INTERNAL_CHAT_MENTION: ['i-lucide-at-sign', 'text-n-blue-11'],
   INTERNAL_CHAT_NEW_MESSAGE: ['i-lucide-message-square-plus', 'text-n-blue-11'],
   VOICE_CALL_MISSED: ['i-lucide-phone-missed', 'text-n-ruby-11'],
+  PROJECT_TASK_ASSIGNMENT: ['i-lucide-user-check', 'text-n-blue-11'],
+  PROJECT_TASK_COMMENT: ['i-lucide-message-square-text', 'text-n-blue-11'],
+  PROJECT_TASK_DUE: ['i-lucide-calendar-clock', 'text-n-amber-11'],
+  PROJECT_MEMBER_ADDED: ['i-lucide-folder-plus', 'text-n-blue-11'],
 };

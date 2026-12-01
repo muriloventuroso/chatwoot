@@ -110,6 +110,11 @@ en:
     notification_title:
       internal_chat_mention: You have been mentioned in %{name}
       internal_chat_new_message: New message from %{name}
+      project_task_assignment: "Task assigned to you: %{title}"
+      project_task_comment: "New comment on %{title}"
+      project_task_due: "Task due today: %{title}"
+      project_task_overdue: "Task overdue: %{title}"
+      project_member_added: "You were added to the project %{name}"
   conversations:
     activity:
       group_participants:
@@ -253,3 +258,20 @@ en:
         DISPLAY_MANIFEST:
           title: 'Chatwoot metadata'
           description: 'Show the default Chatwoot favicons and upgrade warnings.'
+  mailer:
+    agent_notifications:
+      project_task_assignment:
+        subject: "%{agent_name}, a task has been assigned to you: %{task_title}"
+        body: 'The task <strong>%{task_title}</strong> in the project <strong>%{project_name}</strong> has been assigned to you.'
+      project_task_comment:
+        subject: "%{agent_name}, new comment on %{task_title}"
+        body: '<strong>%{actor_name}</strong> commented on the task <strong>%{task_title}</strong> in the project <strong>%{project_name}</strong>:'
+      project_task_due:
+        subject: "%{agent_name}, the task %{task_title} is due today"
+        body: 'The task <strong>%{task_title}</strong> in the project <strong>%{project_name}</strong> is due today (%{due_date}).'
+      project_task_overdue:
+        subject: "%{agent_name}, the task %{task_title} is overdue"
+        body: 'The task <strong>%{task_title}</strong> in the project <strong>%{project_name}</strong> was due on %{due_date} and is still open.'
+      project_member_added:
+        subject: "%{agent_name}, you were added to the project %{project_name}"
+        body: '<strong>%{actor_name}</strong> added you to the project <strong>%{project_name}</strong>.'

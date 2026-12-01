@@ -21,7 +21,13 @@ class ProjectMember < ApplicationRecord
   validates :user_id, uniqueness: { scope: :project_id }
   validate :user_belongs_to_account
 
+  after_create_commit :notify_user, unless: -> { user == Current.user }
+
   private
+
+  def notify_user
+    NotificationBuilder.new(notification_type: 'project_member_added', user: user, account: project.account, primary_actor: project).perform
+  end
 
   def user_belongs_to_account
     return if project.blank? || user.blank?

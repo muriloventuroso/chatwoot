@@ -18,9 +18,17 @@ class Notification::EmailNotificationService
   # TODO : Clean up whatever happening over here
   # Segregate the mailers properly
   def send_notification_email
-    AgentNotifications::ConversationNotificationsMailer.with(account: notification.account).public_send(
+    mailer.with(account: notification.account).public_send(
       notification.notification_type.to_s, notification.primary_actor, notification.user, notification.secondary_actor
     ).deliver_later
+  end
+
+  def mailer
+    if Notification::PROJECT_NOTIFICATION_TYPES.include?(notification.notification_type)
+      AgentNotifications::ProjectNotificationsMailer
+    else
+      AgentNotifications::ConversationNotificationsMailer
+    end
   end
 
   def user_subscribed_to_notification?

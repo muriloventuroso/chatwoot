@@ -204,6 +204,43 @@ has been assigned to you"
     end
   end
 
+  context 'with project notifications' do
+    let(:account) { create(:account) }
+    let(:project) { create(:project, account: account, name: 'Launch') }
+    let(:task) { create(:project_task, project: project, title: 'Write docs', due_date: Date.current) }
+    let(:author) { create(:user, account: account, name: 'Alice') }
+
+    it 'titles a task notification with the task and the body with project and task' do
+      notification = create(:notification, account: account, notification_type: 'project_task_assignment', primary_actor: task)
+
+      expect(notification.push_message_title).to eq 'Task assigned to you: Write docs'
+      expect(notification.push_message_body).to eq 'Launch: Write docs'
+    end
+
+    it 'titles a due reminder as overdue once the due date has passed' do
+      task.update!(due_date: Date.yesterday)
+      notification = create(:notification, account: account, notification_type: 'project_task_due', primary_actor: task)
+
+      expect(notification.push_message_title).to eq 'Task overdue: Write docs'
+    end
+
+    it 'builds the comment body from its author and content' do
+      comment = create(:project_task_comment, project_task: task, author: author, content: 'Looks good')
+      notification = create(:notification, account: account, notification_type: 'project_task_comment',
+                                           primary_actor: task, secondary_actor: comment)
+
+      expect(notification.push_message_body).to eq 'Alice: Looks good'
+    end
+
+    it 'names the project and who added the member' do
+      notification = create(:notification, account: account, notification_type: 'project_member_added',
+                                           primary_actor: project, secondary_actor: author)
+
+      expect(notification.push_message_title).to eq 'You were added to the project Launch'
+      expect(notification.push_message_body).to eq 'Alice: Launch'
+    end
+  end
+
   context 'with internal chat notifications' do
     let(:account) { create(:account) }
     let(:sender) { create(:user, account: account, name: 'Alice') }

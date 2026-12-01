@@ -121,4 +121,44 @@ RSpec.describe ProjectTask do
       expect(subtask.completed_at).to be_present
     end
   end
+
+  describe 'assignment notification' do
+    let(:assignee) { create(:project_member, project: project).user }
+    let(:task) { create(:project_task, project: project) }
+
+    it 'notifies the new assignee' do
+      expect { task.update!(assignee: assignee) }
+        .to change { assignee.notifications.where(notification_type: 'project_task_assignment', primary_actor: task).count }.by(1)
+    end
+
+    it 'does not notify someone who assigns the task to themselves' do
+      Current.user = assignee
+      expect { task.update!(assignee: assignee) }.not_to(change { assignee.notifications.count })
+    ensure
+      Current.reset
+    end
+
+    it 'does not notify again when another field changes' do
+      task.update!(assignee: assignee)
+      expect { task.update!(title: 'Renamed') }.not_to(change { assignee.notifications.count })
+    end
+  end
+
+  describe '.due_reminder' do
+    let(:assignee) { create(:project_member, project: project).user }
+
+    it 'returns open assigned tasks of active projects due today or yesterday' do
+      due_today = create(:project_task, project: project, assignee: assignee, due_date: Date.current)
+      due_yesterday = create(:project_task, project: project, assignee: assignee, due_date: Date.yesterday)
+      create(:project_task, project: project, assignee: assignee, due_date: 2.days.ago.to_date)
+      create(:project_task, project: project, assignee: assignee, due_date: Date.tomorrow)
+      create(:project_task, project: project, assignee: assignee, due_date: Date.current, status: :done)
+      create(:project_task, project: project, due_date: Date.current)
+      archived = create(:project, account: project.account, status: :archived)
+      create(:project_task, project: archived, due_date: Date.current,
+                            assignee: create(:project_member, project: archived).user)
+
+      expect(described_class.due_reminder).to contain_exactly(due_today, due_yesterday)
+    end
+  end
 end

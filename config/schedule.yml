@@ -19,6 +19,12 @@ trigger_scheduled_items_job:
   class: 'TriggerScheduledItemsJob'
   queue: scheduled_jobs
 
+# executed daily at 1100 UTC (08:00 in Brasília); reminds assignees of project tasks due today or overdue since yesterday
+trigger_project_task_due_reminders_job:
+  cron: '0 11 * * *'
+  class: 'Projects::TaskDueRemindersJob'
+  queue: scheduled_jobs
+
 # executed every minute.
 trigger_scheduled_messages_job:
   cron: '* * * * *'

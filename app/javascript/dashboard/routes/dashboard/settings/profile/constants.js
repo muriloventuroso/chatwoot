@@ -49,6 +49,22 @@ export const NOTIFICATION_TYPES = [
     label: 'PROFILE_SETTINGS.FORM.NOTIFICATIONS.TYPES.VOICE_CALL_MISSED',
     value: 'voice_call_missed',
   },
+  {
+    label: 'PROFILE_SETTINGS.FORM.NOTIFICATIONS.TYPES.PROJECT_TASK_ASSIGNMENT',
+    value: 'project_task_assignment',
+  },
+  {
+    label: 'PROFILE_SETTINGS.FORM.NOTIFICATIONS.TYPES.PROJECT_TASK_COMMENT',
+    value: 'project_task_comment',
+  },
+  {
+    label: 'PROFILE_SETTINGS.FORM.NOTIFICATIONS.TYPES.PROJECT_TASK_DUE',
+    value: 'project_task_due',
+  },
+  {
+    label: 'PROFILE_SETTINGS.FORM.NOTIFICATIONS.TYPES.PROJECT_MEMBER_ADDED',
+    value: 'project_member_added',
+  },
 ];
 
 export const EVENT_TYPES = {

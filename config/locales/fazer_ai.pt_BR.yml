@@ -110,6 +110,11 @@ pt_BR:
     notification_title:
       internal_chat_mention: Você foi mencionado em %{name}
       internal_chat_new_message: Nova mensagem de %{name}
+      project_task_assignment: "Tarefa atribuída a você: %{title}"
+      project_task_comment: "Novo comentário em %{title}"
+      project_task_due: "Tarefa vence hoje: %{title}"
+      project_task_overdue: "Tarefa atrasada: %{title}"
+      project_member_added: "Você foi adicionado ao projeto %{name}"
   conversations:
     activity:
       group_participants:
@@ -253,3 +258,20 @@ pt_BR:
         DISPLAY_MANIFEST:
           title: 'Metadados do Chatwoot'
           description: 'Mostra os favicons padrão do Chatwoot e os avisos de atualização.'
+  mailer:
+    agent_notifications:
+      project_task_assignment:
+        subject: "%{agent_name}, uma tarefa foi atribuída a você: %{task_title}"
+        body: 'A tarefa <strong>%{task_title}</strong> do projeto <strong>%{project_name}</strong> foi atribuída a você.'
+      project_task_comment:
+        subject: "%{agent_name}, novo comentário em %{task_title}"
+        body: '<strong>%{actor_name}</strong> comentou na tarefa <strong>%{task_title}</strong> do projeto <strong>%{project_name}</strong>:'
+      project_task_due:
+        subject: "%{agent_name}, a tarefa %{task_title} vence hoje"
+        body: 'A tarefa <strong>%{task_title}</strong> do projeto <strong>%{project_name}</strong> vence hoje (%{due_date}).'
+      project_task_overdue:
+        subject: "%{agent_name}, a tarefa %{task_title} está atrasada"
+        body: 'A tarefa <strong>%{task_title}</strong> do projeto <strong>%{project_name}</strong> venceu em %{due_date} e continua aberta.'
+      project_member_added:
+        subject: "%{agent_name}, você foi adicionado ao projeto %{project_name}"
+        body: '<strong>%{actor_name}</strong> adicionou você ao projeto <strong>%{project_name}</strong>.'

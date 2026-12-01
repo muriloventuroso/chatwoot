@@ -167,7 +167,6 @@ const refreshBoard = () =>
     refreshProject(),
   ]);
 
-onMounted(loadProject);
 watch(projectId, loadProject);
 
 const saveProject = async payload => {
@@ -251,6 +250,22 @@ const handleUpdateTask = async ({ task, changes }) => {
 const openTask = task => taskModalRef.value?.open({ task });
 const openNewTask = () =>
   taskModalRef.value?.open({ columnId: columns.value[0]?.id });
+
+// Notification links point at a task with ?task=<id>; subtasks are not on the board, so it is fetched.
+const openTaskFromQuery = async () => {
+  if (!route.query.task) return;
+  try {
+    openTask(await store.dispatch('projects/fetchTask', route.query.task));
+  } catch (error) {
+    useAlert(t('PROJECTS.DETAILS.LOAD_ERROR'));
+  }
+};
+
+onMounted(async () => {
+  await loadProject();
+  openTaskFromQuery();
+});
+watch(() => route.query.task, openTaskFromQuery);
 
 const saveColumn = async ({ id, ...data }) => {
   if (isSavingColumn.value) return;

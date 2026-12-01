@@ -46,8 +46,9 @@ class AccountUser < ApplicationRecord
 
   def create_notification_setting
     setting = user.notification_settings.new(account_id: account.id)
-    setting.selected_email_flags = []
-    setting.selected_push_flags = [:push_conversation_assignment, :push_internal_chat_mention, :push_internal_chat_new_message]
+    setting.selected_email_flags = Notification::PROJECT_NOTIFICATION_TYPES.map { |type| :"email_#{type}" }
+    setting.selected_push_flags = [:push_conversation_assignment, :push_internal_chat_mention, :push_internal_chat_new_message,
+                                   *Notification::PROJECT_NOTIFICATION_TYPES.map { |type| :"push_#{type}" }]
     setting.save!
   end
 

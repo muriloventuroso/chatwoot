@@ -27,7 +27,7 @@
 #  uniq_secondary_actor_per_account_notifications  (secondary_actor_type,secondary_actor_id)
 #
 
-class Notification < ApplicationRecord
+class Notification < ApplicationRecord # rubocop:disable Metrics/ClassLength
   include MessageFormatHelper
   belongs_to :account
   belongs_to :user
@@ -47,12 +47,19 @@ class Notification < ApplicationRecord
     internal_chat_mention: 9,
     internal_chat_new_message: 10,
     # Upstream ships this as 9, which the fork already holds for internal chat.
-    voice_call_missed: 11
+    voice_call_missed: 11,
+    project_task_assignment: 12,
+    project_task_comment: 13,
+    project_task_due: 14,
+    project_member_added: 15
   }.freeze
 
   # Internal chat notifications don't have email mailers/templates yet, so email
   # delivery is deferred (see #process_notification_delivery).
   INTERNAL_CHAT_NOTIFICATION_TYPES = %w[internal_chat_mention internal_chat_new_message].freeze
+
+  # Project notifications have a Project or ProjectTask primary actor instead of a conversation.
+  PROJECT_NOTIFICATION_TYPES = %w[project_task_assignment project_task_comment project_task_due project_member_added].freeze
 
   enum notification_type: NOTIFICATION_TYPES
 
@@ -61,7 +68,7 @@ class Notification < ApplicationRecord
   after_destroy_commit :dispatch_destroy_event
   after_update_commit :dispatch_update_event
 
-  PRIMARY_ACTORS = ['Conversation', 'InternalChat::Channel'].freeze
+  PRIMARY_ACTORS = ['Conversation', 'InternalChat::Channel', 'Project', 'ProjectTask'].freeze
 
   # A member without internal chat access keeps their internal chat notifications stored, but they are
   # not listed, fetched or delivered while the access is off.
@@ -110,6 +117,8 @@ class Notification < ApplicationRecord
 
   # rubocop:disable Metrics/MethodLength
   def push_message_title
+    return project_message_title if PROJECT_NOTIFICATION_TYPES.include?(notification_type)
+
     notification_title_map = {
       'conversation_creation' => 'notifications.notification_title.conversation_creation',
       'conversation_assignment' => 'notifications.notification_title.conversation_assignment',
@@ -140,6 +149,8 @@ class Notification < ApplicationRecord
   # rubocop:enable Metrics/MethodLength
 
   def push_message_body
+    return project_message_body if PROJECT_NOTIFICATION_TYPES.include?(notification_type)
+
     case notification_type
     when 'conversation_creation', 'sla_missed_first_response'
       message_body(conversation.messages.first)
@@ -158,6 +169,27 @@ class Notification < ApplicationRecord
   end
 
   private
+
+  def project_message_title
+    case notification_type
+    when 'project_member_added'
+      I18n.t('notifications.notification_title.project_member_added', name: primary_actor.name)
+    when 'project_task_due'
+      key = primary_actor.due_date.past? ? 'project_task_overdue' : 'project_task_due'
+      I18n.t("notifications.notification_title.#{key}", title: primary_actor.title)
+    else
+      I18n.t("notifications.notification_title.#{notification_type}", title: primary_actor.title)
+    end
+  end
+
+  # "Name: text", the shape the dashboard inbox highlights.
+  def project_message_body
+    case notification_type
+    when 'project_member_added' then "#{secondary_actor&.name}: #{primary_actor.name}"
+    when 'project_task_comment' then message_body(secondary_actor)
+    else "#{primary_actor.project.name}: #{primary_actor.title}"
+    end
+  end
 
   # For internal chat, primary_actor is an InternalChat::Channel. Named channels use
   # their (#-prefixed) name; DMs have no name, so fall back to the sender's name.
