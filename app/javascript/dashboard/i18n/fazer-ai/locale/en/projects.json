@@ -131,7 +131,9 @@
         "DELETE_ERROR": "Could not delete the task",
         "MOVE_ERROR": "Could not move the task",
         "COMMENT_ERROR": "Could not save the comment",
-        "ATTACHMENT_ERROR": "Could not attach the file"
+        "ATTACHMENT_ERROR": "Could not attach the file",
+        "LINK_COPIED": "Link copied to clipboard",
+        "LINK_COPY_ERROR": "Could not copy the link"
       },
       "DELETE": {
         "TITLE": "Delete task",
@@ -142,7 +144,8 @@
         "CREATED_BY": "Created by {name} on {time}",
         "ID": "#{id}"
       },
-      "ACTIONS": "Task actions"
+      "ACTIONS": "Task actions",
+      "COPY_LINK": "Copy link"
     },
     "COLUMNS": {
       "ADD": "Add column",

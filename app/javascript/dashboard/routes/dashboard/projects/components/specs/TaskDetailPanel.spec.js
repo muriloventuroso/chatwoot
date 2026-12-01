@@ -1,11 +1,13 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { createStore } from 'vuex';
 import { withFullI18n } from 'test-i18n';
+import { copyTextToClipboard } from 'shared/helpers/clipboard';
 import TaskDetailPanel from '../TaskDetailPanel.vue';
 
 withFullI18n();
 
 vi.mock('dashboard/composables', () => ({ useAlert: vi.fn() }));
+vi.mock('shared/helpers/clipboard', () => ({ copyTextToClipboard: vi.fn() }));
 
 const task = {
   id: 7,
@@ -23,7 +25,8 @@ const task = {
 const stubs = {
   SidePanel: {
     name: 'SidePanel',
-    template: '<div><slot name="header" /><slot /><slot name="footer" /></div>',
+    template:
+      '<div><slot name="header" /><slot name="header-actions" /><slot /><slot name="footer" /></div>',
     methods: { open() {}, close() {} },
   },
   Dialog: true,
@@ -105,5 +108,20 @@ describe('TaskDetailPanel', () => {
       id: 7,
       due_date: '2026-11-20',
     });
+  });
+
+  it('copies a link that opens this task on the project board', async () => {
+    window.history.pushState({}, '', '/app/accounts/2/projects/1');
+    const wrapper = await mountPanel();
+
+    await wrapper.find('[aria-label="Task actions"]').trigger('click');
+    wrapper
+      .findComponent({ name: 'DropdownMenu' })
+      .vm.$emit('action', { action: 'copyLink' });
+    await flushPromises();
+
+    expect(copyTextToClipboard).toHaveBeenCalledWith(
+      `${window.location.origin}/app/accounts/2/projects/1?task=7`
+    );
   });
 });

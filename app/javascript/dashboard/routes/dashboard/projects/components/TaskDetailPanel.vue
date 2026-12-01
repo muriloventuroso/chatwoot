@@ -16,6 +16,7 @@ import SidePanel from 'dashboard/components-next/side-panel/SidePanel.vue';
 import TabBar from 'dashboard/components-next/tabbar/TabBar.vue';
 import MessageFormatter from 'shared/helpers/MessageFormatter';
 import { formatBytes } from 'shared/helpers/FileHelper';
+import { copyTextToClipboard } from 'shared/helpers/clipboard';
 import ProjectSelect from './ProjectSelect.vue';
 import TaskMarkdownEditor from './TaskMarkdownEditor.vue';
 import { provideDropdownTeleport } from 'dashboard/components-next/dropdown-menu/base/provider';
@@ -151,6 +152,12 @@ const due = computed(() => {
 });
 const taskMenuItems = computed(() => [
   {
+    action: 'copyLink',
+    value: 'copyLink',
+    label: t('PROJECTS.TASK.COPY_LINK'),
+    icon: 'i-lucide-link',
+  },
+  {
     action: 'delete',
     value: 'delete',
     label: t('PROJECTS.TASK.FORM.DELETE'),
@@ -283,9 +290,21 @@ const saveDescription = async () => {
   if (saved) isEditingDescription.value = false;
 };
 
-const confirmDelete = () => {
+// The panel only lives on the project page, and ProjectDetails opens ?task=<id> on load.
+const copyTaskLink = async () => {
+  const { origin, pathname } = window.location;
+  try {
+    await copyTextToClipboard(`${origin}${pathname}?task=${taskId.value}`);
+    useAlert(t('PROJECTS.TASK.MESSAGES.LINK_COPIED'));
+  } catch (error) {
+    useAlert(t('PROJECTS.TASK.MESSAGES.LINK_COPY_ERROR'));
+  }
+};
+
+const onTaskMenuAction = ({ action }) => {
   showTaskMenu.value = false;
-  deleteDialogRef.value?.open();
+  if (action === 'copyLink') copyTaskLink();
+  else deleteDialogRef.value?.open();
 };
 
 const deleteTask = async () => {
@@ -457,7 +476,7 @@ defineExpose({ open, close });
           v-if="showTaskMenu"
           :menu-items="taskMenuItems"
           class="mt-1 end-0 top-full w-44"
-          @action="confirmDelete"
+          @action="onTaskMenuAction"
         />
       </div>
     </template>

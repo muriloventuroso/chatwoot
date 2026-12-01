@@ -131,7 +131,9 @@
         "DELETE_ERROR": "No se pudo eliminar la tarea",
         "MOVE_ERROR": "No se pudo mover la tarea",
         "COMMENT_ERROR": "No se pudo guardar el comentario",
-        "ATTACHMENT_ERROR": "No se pudo adjuntar el archivo"
+        "ATTACHMENT_ERROR": "No se pudo adjuntar el archivo",
+        "LINK_COPIED": "Enlace copiado al portapapeles",
+        "LINK_COPY_ERROR": "No se pudo copiar el enlace"
       },
       "DELETE": {
         "TITLE": "Eliminar tarea",
@@ -142,7 +144,8 @@
         "CREATED_BY": "Creada por {name} el {time}",
         "ID": "#{id}"
       },
-      "ACTIONS": "Acciones de la tarea"
+      "ACTIONS": "Acciones de la tarea",
+      "COPY_LINK": "Copiar enlace"
     },
     "COLUMNS": {
       "ADD": "Añadir columna",

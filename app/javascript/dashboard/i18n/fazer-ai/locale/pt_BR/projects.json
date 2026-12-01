@@ -131,7 +131,9 @@
         "DELETE_ERROR": "Não foi possível excluir a tarefa",
         "MOVE_ERROR": "Não foi possível mover a tarefa",
         "COMMENT_ERROR": "Não foi possível salvar o comentário",
-        "ATTACHMENT_ERROR": "Não foi possível anexar o arquivo"
+        "ATTACHMENT_ERROR": "Não foi possível anexar o arquivo",
+        "LINK_COPIED": "Link copiado para a área de transferência",
+        "LINK_COPY_ERROR": "Não foi possível copiar o link"
       },
       "DELETE": {
         "TITLE": "Excluir tarefa",
@@ -142,7 +144,8 @@
         "CREATED_BY": "Criada por {name} em {time}",
         "ID": "#{id}"
       },
-      "ACTIONS": "Ações da tarefa"
+      "ACTIONS": "Ações da tarefa",
+      "COPY_LINK": "Copiar link"
     },
     "COLUMNS": {
       "ADD": "Adicionar coluna",
