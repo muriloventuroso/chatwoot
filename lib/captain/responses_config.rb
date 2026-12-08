@@ -1,5 +1,8 @@
 module Captain::ResponsesConfig
-  def self.options(model:, temperature:, feature: 'assistant')
+  def self.options(model:, temperature:, feature: 'assistant', provider: nil)
+    # The committed model registry trails Anthropic's releases, so the model picked in the Claude hook is taken as given.
+    return { provider: :anthropic, assume_model_exists: true } if provider == 'anthropic'
+
     options = { temperature: Llm::Models.temperature_for(model, temperature) }
     return options unless Llm::Models.provider_for(model) == 'openai' && Llm::FeatureRouter.standard_openai_endpoint?
 

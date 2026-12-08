@@ -84,7 +84,7 @@ class Captain::BaseTaskService
     key_options = credential[:provider] == 'anthropic' ? { provider: 'anthropic' } : { api_base: api_base }
 
     Llm::Config.with_api_key(credential[:api_key], **key_options) do |context|
-      chat = build_chat(context, model: model, messages: messages, schema: schema, tools: tools, feature: feature)
+      chat = build_chat(context, model: model, messages: messages, schema: schema, tools: tools, feature: feature, provider: credential[:provider])
 
       conversation_messages = messages.reject { |m| m[:role] == 'system' }
       return { error: 'No conversation messages provided', error_code: 400, request_messages: messages } if conversation_messages.empty?
@@ -99,8 +99,8 @@ class Captain::BaseTaskService
 
   def build_chat(context, model:, messages:, **request)
     tools = request.fetch(:tools, [])
-    options = Captain::ResponsesConfig.options(model: model, temperature: nil, feature: request[:feature])
-    chat = context.chat(model: model, **options.slice(:protocol))
+    options = Captain::ResponsesConfig.options(model: model, temperature: nil, feature: request[:feature], provider: request[:provider])
+    chat = context.chat(model: model, **options.slice(:protocol, :provider, :assume_model_exists))
     system_msg = messages.find { |m| m[:role] == 'system' }
     chat.with_instructions(system_msg[:content]) if system_msg
     chat.with_schema(request[:schema]) if request[:schema]

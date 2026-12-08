@@ -7,7 +7,7 @@ class Integrations::Claude::ChatService
   ANTHROPIC_VERSION = '2023-06-01'.freeze
   DEFAULT_MODEL = 'claude-haiku-4-5'.freeze
   # Keep in sync with the model options in config/integration/apps.yml.
-  MODELS = %w[claude-haiku-4-5 claude-sonnet-4-5 claude-opus-4-5].freeze
+  MODELS = %w[claude-haiku-4-5 claude-sonnet-4-5 claude-opus-4-5 claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5].freeze
   MAX_TOKENS = 2048
   TIMEOUT_SECONDS = 60
 

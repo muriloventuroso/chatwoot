@@ -9,7 +9,10 @@ class Api::V1::Accounts::Integrations::HooksController < Api::V1::Accounts::Inte
   end
 
   def update
-    @hook.update!(permitted_params.slice(:status, :settings))
+    attributes = permitted_params.slice(:status, :settings)
+    # Admins only see a hook's visible settings, so an update keeps the hidden ones (such as the API key).
+    attributes[:settings] = (@hook.settings || {}).merge(attributes[:settings].to_h) if attributes.key?(:settings)
+    @hook.update!(attributes)
   end
 
   def process_event

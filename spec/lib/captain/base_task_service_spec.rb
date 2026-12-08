@@ -419,7 +419,8 @@ RSpec.describe Captain::BaseTaskService do
         mock_response = instance_double(
           RubyLLM::Message, content: 'Response', tokens: RubyLLM::Tokens.new(input: 10, output: 20)
         )
-        allow(mock_context).to receive(:chat).with(model: 'claude-haiku-4-5').and_return(mock_chat)
+        allow(mock_context).to receive(:chat)
+          .with(model: 'claude-haiku-4-5', provider: :anthropic, assume_model_exists: true).and_return(mock_chat)
         allow(mock_chat).to receive(:with_instructions)
         allow(mock_chat).to receive(:ask).and_return(mock_response)
         expect(Llm::Config).to receive(:with_api_key).with('claude-key', provider: 'anthropic').and_yield(mock_context)
@@ -439,7 +440,8 @@ RSpec.describe Captain::BaseTaskService do
         mock_response = instance_double(
           RubyLLM::Message, content: 'Response', tokens: RubyLLM::Tokens.new(input: 10, output: 20)
         )
-        allow(mock_context).to receive(:chat).with(model: 'claude-sonnet-4-5').and_return(mock_chat)
+        allow(mock_context).to receive(:chat)
+          .with(model: 'claude-sonnet-4-5', provider: :anthropic, assume_model_exists: true).and_return(mock_chat)
         allow(mock_chat).to receive(:with_instructions)
         allow(mock_chat).to receive(:ask).and_return(mock_response)
         allow(Llm::Config).to receive(:with_api_key).with('claude-key', provider: 'anthropic').and_yield(mock_context)
@@ -449,6 +451,14 @@ RSpec.describe Captain::BaseTaskService do
         )
 
         expect(result[:message]).to eq('Response')
+      end
+
+      it 'builds a chat for a Claude model the committed registry does not list' do
+        Llm::Config.with_api_key('claude-key', provider: 'anthropic') do |context|
+          chat = hook_opted_service.send(:build_chat, context, model: 'claude-opus-5-5', messages: [], provider: 'anthropic')
+
+          expect([chat.model.id, chat.provider.slug]).to eq(%w[claude-opus-5-5 anthropic])
+        end
       end
 
       it 'falls back to the openai hook when the Claude call fails' do

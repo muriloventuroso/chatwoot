@@ -124,6 +124,10 @@ export const actions = {
       throw error;
     }
   },
+  updateHook: async ({ commit }, { hookId, ...hookData }) => {
+    const response = await IntegrationsAPI.updateHook(hookId, hookData);
+    commit(types.default.UPDATE_INTEGRATION_HOOKS, response.data);
+  },
   deleteHook: async ({ commit }, { appId, hookId }) => {
     commit(types.default.SET_INTEGRATIONS_UI_FLAG, { isDeletingHook: true });
     try {
@@ -154,6 +158,15 @@ export const mutations = {
         };
       }
       return record;
+    });
+  },
+  [types.default.UPDATE_INTEGRATION_HOOKS]: ($state, data) => {
+    $state.records = $state.records.map(record => {
+      if (record.id !== data.app_id) return record;
+      const hooks = record.hooks.map(hook =>
+        hook.id === data.id ? data : hook
+      );
+      return { ...record, hooks };
     });
   },
   [types.default.DELETE_INTEGRATION_HOOKS]: ($state, { appId, hookId }) => {

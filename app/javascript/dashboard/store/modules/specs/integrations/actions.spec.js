@@ -115,6 +115,28 @@ describe('#actions', () => {
     });
   });
 
+  describe('#updateHook', () => {
+    it('patches the hook settings and commits the updated hook', async () => {
+      const hook = {
+        id: 2,
+        app_id: 'claude',
+        settings: { model: 'claude-opus-5-5' },
+      };
+      axios.patch.mockResolvedValue({ data: hook });
+      await actions.updateHook(
+        { commit },
+        { hookId: 2, settings: { model: 'claude-opus-5-5' } }
+      );
+      expect(axios.patch).toHaveBeenCalledWith(
+        expect.stringMatching(/\/integrations\/hooks\/2$/),
+        { settings: { model: 'claude-opus-5-5' } }
+      );
+      expect(commit.mock.calls).toEqual([
+        [types.UPDATE_INTEGRATION_HOOKS, hook],
+      ]);
+    });
+  });
+
   describe('#deleteHook', () => {
     it('sends correct actions if API is success', async () => {
       let data = { appId: 'dialogflow', hookId: 2 };

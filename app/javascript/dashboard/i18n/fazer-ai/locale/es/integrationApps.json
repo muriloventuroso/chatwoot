@@ -1,0 +1,10 @@
+{
+  "INTEGRATION_APPS": {
+    "UPDATE": {
+      "API": {
+        "SUCCESS_MESSAGE": "Integración actualizada correctamente",
+        "ERROR_MESSAGE": "No se pudo actualizar la integración. Inténtalo de nuevo."
+      }
+    }
+  }
+}

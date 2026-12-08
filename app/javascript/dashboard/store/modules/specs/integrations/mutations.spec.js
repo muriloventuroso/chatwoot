@@ -47,6 +47,28 @@ describe('#mutations', () => {
     });
   });
 
+  describe('#UPDATE_INTEGRATION_HOOKS', () => {
+    it('replaces the updated hook record', () => {
+      const otherHook = { id: 2, app_id: 'claude', settings: {} };
+      const state = {
+        records: [
+          {
+            id: 'claude',
+            enabled: true,
+            hooks: [{ id: 1, app_id: 'claude', settings: {} }, otherHook],
+          },
+        ],
+      };
+      const updatedHook = {
+        id: 1,
+        app_id: 'claude',
+        settings: { model: 'claude-opus-5-5' },
+      };
+      mutations[types.UPDATE_INTEGRATION_HOOKS](state, updatedHook);
+      expect(state.records[0].hooks).toEqual([updatedHook, otherHook]);
+    });
+  });
+
   describe('#DELETE_INTEGRATION_HOOKS', () => {
     it('delete integrations hook record', () => {
       const state = {

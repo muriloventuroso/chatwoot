@@ -128,6 +128,19 @@ RSpec.describe 'Integration Hooks API', type: :request do
         expect(data['app_id']).to eq 'slack'
       end
 
+      it 'changes the Claude model without dropping the hidden api key' do
+        allow(Integrations::Claude::KeyValidator).to receive(:valid?).and_return(true)
+        claude_hook = create(:integrations_hook, :claude, account: account, settings: { 'api_key' => 'claude-key' })
+
+        patch api_v1_account_integrations_hook_url(account_id: account.id, id: claude_hook.id),
+              params: { hook: { settings: { model: 'claude-sonnet-5-5' } } },
+              headers: admin.create_new_auth_token,
+              as: :json
+
+        expect(response).to have_http_status(:success)
+        expect(claude_hook.reload.settings).to eq('api_key' => 'claude-key', 'model' => 'claude-sonnet-5-5')
+      end
+
       it 'does not update Shopify hooks when the account feature is disabled' do
         shopify_hook = create(:integrations_hook, :shopify, account: account)
         InstallationConfig.where(name: 'ENABLE_SHOPIFY_INTEGRATION').first_or_initialize.update!(value: true)
