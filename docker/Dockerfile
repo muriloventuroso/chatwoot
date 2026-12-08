@@ -1,10 +1,9 @@
 # pre-build stage
 FROM node:24-alpine as node
 # The WhatsApp connector Sidekiq runs unless WHATSAPP_CONNECTOR_ENABLED=false (see
-# docker/entrypoints/helpers/whatsapp_connector.rb). Pinned to the muriloventuroso fork,
-# which renders interactive cards (Pix payments included) that upstream 0.9.0 publishes
-# as unsupported placeholders.
-FROM ghcr.io/muriloventuroso/whatsapp-connector:0.9.0-murilo.1 AS whatsapp-connector
+# docker/entrypoints/helpers/whatsapp_connector.rb). Pinned to the muriloventuroso fork:
+# upstream 1.3.0 plus the Pix key or charge of a payment card, which upstream drops.
+FROM ghcr.io/muriloventuroso/whatsapp-connector:1.3.0-murilo.1 AS whatsapp-connector
 # The official enterprise/ for VERSION_CW, and the hash of its tree. The image never ships
 # that tree: the hash is what docker/entrypoints/helpers/enterprise.sh checks the copy it
 # downloads at boot against, and the tree itself only feeds the asset build below.
