@@ -3,13 +3,11 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { flushPromises, mount } from '@vue/test-utils';
 import Dashboard from '../Dashboard.vue';
 
-const uiSettingsState = vi.hoisted(() => ({ current: {} }));
-
 vi.mock('dashboard/composables/useUISettings', async () => {
-  const { computed: createComputed } = await import('vue');
+  const { ref: createRef } = await import('vue');
   return {
     useUISettings: () => ({
-      uiSettings: createComputed(() => uiSettingsState.current),
+      uiSettings: createRef({}),
       updateUISettings: vi.fn(),
     }),
   };
@@ -19,6 +17,10 @@ vi.mock('dashboard/composables/useAccount', async () => {
   const { ref: createRef } = await import('vue');
   return { useAccount: () => ({ accountId: createRef(1) }) };
 });
+
+vi.mock('dashboard/composables/useRingingCallsOnLoad', () => ({
+  useRingingCallsOnLoad: vi.fn(),
+}));
 
 vi.mock('dashboard/stores/calls', () => ({
   useCallsStore: () => ({ hasActiveCall: false, hasIncomingCall: false }),
@@ -49,10 +51,10 @@ const createUpgradePageStub = paywalled => ({
   },
 });
 
-// ninja-keys binds cmd+k / ctrl+k when it connects and unbinds when it
-// disconnects, so the hotkey only works while the component stays mounted.
-const createCommandBarStub = (tracker, name = 'CommandBar') => ({
-  name,
+// The command bar binds cmd+k / ctrl+k when it mounts and unbinds when it
+// unmounts, so the hotkey only works while the component stays mounted.
+const createCommandBarStub = tracker => ({
+  name: 'CommandBar',
   props: { isPaywalled: { type: Boolean, default: false } },
   setup(props) {
     tracker.mounts += 1;
@@ -65,7 +67,7 @@ const createCommandBarStub = (tracker, name = 'CommandBar') => ({
     onUnmounted(() => document.removeEventListener('keydown', onKeydown));
     return () =>
       h('div', {
-        class: ['command-bar', name],
+        class: 'command-bar',
         'data-paywalled': String(props.isPaywalled),
       });
   },
@@ -82,10 +84,7 @@ describe('Dashboard', () => {
   const mountDashboard = async ({
     paywalled = false,
     routeName = 'home',
-    commandBarV2,
   } = {}) => {
-    uiSettingsState.current =
-      commandBarV2 === undefined ? {} : { command_bar_v2: commandBarV2 };
     const isPaywalled = ref(paywalled);
     const commandBar = { mounts: 0, opens: 0 };
     const router = createRouter({
@@ -101,7 +100,6 @@ describe('Dashboard', () => {
         stubs: {
           UpgradePage: createUpgradePageStub(isPaywalled),
           CommandBar: createCommandBarStub(commandBar),
-          CommandBarV2: createCommandBarStub(commandBar, 'CommandBarV2'),
           NextSidebar: true,
           MobileSidebarLauncher: true,
           CopilotLauncher: true,
@@ -136,21 +134,6 @@ describe('Dashboard', () => {
       const { commandBar } = await mountDashboard();
 
       expect(wrapper.find('.command-bar').exists()).toBe(true);
-      expect(commandBar.mounts).toBe(1);
-    });
-
-    it('keeps ninja-keys for a user who turned the v2 command bar off', async () => {
-      await mountDashboard({ commandBarV2: false });
-
-      expect(wrapper.find('.command-bar.CommandBar').exists()).toBe(true);
-      expect(wrapper.find('.command-bar.CommandBarV2').exists()).toBe(false);
-    });
-
-    it('mounts the v2 command bar by default', async () => {
-      const { commandBar } = await mountDashboard();
-
-      expect(wrapper.find('.command-bar.CommandBarV2').exists()).toBe(true);
-      expect(wrapper.find('.command-bar.CommandBar').exists()).toBe(false);
       expect(commandBar.mounts).toBe(1);
     });
 

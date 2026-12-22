@@ -1,3 +1,4 @@
+import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
@@ -57,7 +58,8 @@ export function useCannedResponseCommands() {
     return getReplyVariables({
       conversation: chat,
       contact: getContact.value(chat.meta.sender.id),
-      inbox: getInbox.value(chat.inbox_id),
+      // A WhatsApp group's {{inbox.*}} is left for the server (getReplyVariables, #1091).
+      inbox: getInbox.value(chatInboxId(chat)),
       user: currentUser.value,
     });
   });
@@ -91,6 +93,7 @@ export function useCannedResponseCommands() {
           scopes: SCOPES,
           run: () => {
             emitter.emit(BUS_EVENTS.INSERT_INTO_RICH_EDITOR, content);
+            emitter.emit(BUS_EVENTS.ATTACH_CANNED_FILES, response);
             useTrack(CONVERSATION_EVENTS.INSERTED_A_CANNED_RESPONSE);
           },
         };

@@ -27,7 +27,6 @@ module Whatsapp::Session::Registry # rubocop:disable Metrics/ModuleLength
     Descriptor.new(
       key: 'native',
       backend: 'Whatsapp::Session::Backends::Connector::Backend',
-      beta: true,
       pairing_modes: %w[qr code],
       # No session_import: that is the Baileys credential import, which whatsmeow cannot
       # consume, and there is no such command in the contract. Its replacement for the
@@ -138,6 +137,11 @@ module Whatsapp::Session::Registry # rubocop:disable Metrics/ModuleLength
     # 24-hour messaging window and no template requirement.
     def session_family?(provider)
       descriptor(provider)&.session? || false
+    end
+
+    # The providers of that family, for a query over channels.
+    def session_family_providers
+      descriptors.select(&:session?).map(&:key)
     end
 
     # The class that turns this provider's webhook body into canonical events, or nil when

@@ -22,16 +22,23 @@ class Webhooks::WhatsappController < ActionController::API
     perform_sync if params[:awaitResponse].present?
     return if performed?
 
-    Webhooks::WhatsappEventsJob.perform_later(params.to_unsafe_hash)
+    Webhooks::WhatsappEventsJob.perform_later(webhook_params)
     head :ok
   end
 
   def perform_sync
-    Webhooks::WhatsappEventsJob.perform_now(params.to_unsafe_hash)
+    Webhooks::WhatsappEventsJob.perform_now(webhook_params)
   rescue Whatsapp::IncomingMessageBaileysService::InvalidWebhookVerifyToken
     head :unauthorized
   rescue Whatsapp::IncomingMessageBaileysService::MessageNotFoundError
     head :not_found
+  end
+
+  # The job reads the body the signature was checked against, never `params`, whose query string values
+  # would win over body fields of the same name. The 360dialog token travels in the query string and is
+  # only the door's key, so it stays out; the route's phone_number is passed explicitly.
+  def webhook_params
+    meta_payload.merge(phone_number: params[:phone_number])
   end
 
   # Providers Meta does not sign authenticate with a token of their own, and it has to be
@@ -46,11 +53,30 @@ class Webhooks::WhatsappController < ActionController::API
     case whatsapp_channel&.provider
     when 'baileys'
       head :unauthorized unless matches_webhook_verify_token?(params[:webhookVerifyToken])
+    when 'default'
+      verify_360dialog_webhook_token!
     when 'zapi'
-      head :unauthorized if Whatsapp::Providers::WhatsappZapiService.new(whatsapp_channel: whatsapp_channel).webhook_url_confirmed?
+      refuse_confirmed_zapi_route!
     when *Whatsapp::Session::PROVIDERS
       head :unauthorized
     end
+  end
+
+  def refuse_confirmed_zapi_route!
+    head :unauthorized if Whatsapp::Providers::WhatsappZapiService.new(whatsapp_channel: whatsapp_channel).webhook_url_confirmed?
+  end
+
+  # 360dialog posts to the URL registered in `validate_provider_config?`, which carries the
+  # channel's `webhook_token`. A channel saved before the token existed has none until its next
+  # save, and is taken without one meanwhile.
+  def verify_360dialog_webhook_token!
+    expected_token = whatsapp_channel.provider_config['webhook_token']
+    if expected_token.blank?
+      Rails.logger.warn("[WHATSAPP] Accepted webhook without a webhook token for channel #{whatsapp_channel.id}")
+      return
+    end
+
+    head :unauthorized unless ActiveSupport::SecurityUtils.secure_compare(params[:webhook_token].to_s, expected_token)
   end
 
   def matches_webhook_verify_token?(given)
@@ -61,9 +87,9 @@ class Webhooks::WhatsappController < ActionController::API
   end
 
   def tracking_events_only?
-    return false unless params[:object] == 'whatsapp_business_account'
+    return false unless meta_payload[:object] == 'whatsapp_business_account'
 
-    changes = params.fetch(:entry, []).flat_map { |entry| entry.fetch(:changes, []) }
+    changes = meta_payload.fetch(:entry, []).flat_map { |entry| entry.fetch(:changes, []) }
     changes.present? && changes.all? { |change| change[:field] == 'tracking_events' }
   end
 
@@ -97,9 +123,9 @@ class Webhooks::WhatsappController < ActionController::API
   end
 
   def whatsapp_business_payload_channel
-    return unless params[:object] == 'whatsapp_business_account'
+    return unless meta_payload[:object] == 'whatsapp_business_account'
 
-    metadata = params.dig(:entry, 0, :changes, 0, :value, :metadata)
+    metadata = meta_payload.dig(:entry, 0, :changes, 0, :value, :metadata)
     return if metadata.blank?
 
     Whatsapp::WebhookChannelFinderService.new(

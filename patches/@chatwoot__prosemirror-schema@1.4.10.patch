@@ -1,0 +1,112 @@
+diff --git a/dist/index.es.js b/dist/index.es.js
+--- a/dist/index.es.js
++++ b/dist/index.es.js
+@@ -15,8 +15,8 @@
+ import { wrapInList, orderedList, bulletList, listItem } from 'prosemirror-schema-list';
+ export { wrapInList } from 'prosemirror-schema-list';
+ import LinkifyIt from 'linkify-it';
+-import { baseKeymap, chainCommands, selectAll, deleteSelection, toggleMark, exitCode, joinBackward, selectNodeBackward, joinUp, joinDown, selectParentNode, newlineInCode, createParagraphNear as createParagraphNear$1, liftEmptyBlock, splitBlock, setBlockType } from 'prosemirror-commands';
+-export { toggleMark } from 'prosemirror-commands';
++import { wrapIn, lift, baseKeymap, chainCommands, selectAll, deleteSelection, toggleMark, exitCode, joinBackward, selectNodeBackward, joinUp, joinDown, selectParentNode, newlineInCode, createParagraphNear as createParagraphNear$1, liftEmptyBlock, splitBlock, setBlockType } from 'prosemirror-commands';
++export { toggleMark, wrapIn, lift } from 'prosemirror-commands';
+ import { keymap } from 'prosemirror-keymap';
+ import MarkdownIt from 'markdown-it';
+ import { MarkdownParser, MarkdownSerializer, schema } from 'prosemirror-markdown';
+@@ -1795,6 +1795,18 @@
+   strike: {
+     ...BaseIcon,
+     path: "M16 4H9a3 3 0 0 0-2.83 4 M14 12a4 4 0 0 1 0 8H6 M4 12h16"
++  },
++  blockquote: {
++    ...BaseIcon,
++    path: "M17 6H3 M21 12H8 M21 18H8 M3 12v6"
++  },
++  video: {
++    ...BaseIcon,
++    path: "M16 13l5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5 M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"
++  },
++  codeBlock: {
++    ...BaseIcon,
++    path: "M10 9l-3 3 3 3 M14 15l3-3-3-3 M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
+   },
+   link: {
+     ...BaseIcon,
+@@ -1900,6 +1912,29 @@
+     }
+   });
+ };
++const videoItem = onVideoClick => new MenuItem({
++  title: "Insert video",
++  icon: icons.video,
++  enable: () => true,
++  run() {
++    onVideoClick();
++    return true;
++  }
++});
++const blockquoteItem = nodeType => new MenuItem({
++  title: "Toggle quote",
++  icon: icons.blockquote,
++  active: state => !!blockTypeIsActive(state, nodeType, {}),
++  enable: state => blockTypeIsActive(state, nodeType, {}) ? lift(state) : wrapIn(nodeType)(state),
++  run: (state, dispatch) => blockTypeIsActive(state, nodeType, {}) ? lift(state, dispatch) : wrapIn(nodeType)(state, dispatch)
++});
++const codeBlockItem = nodeType => new MenuItem({
++  title: "Toggle code block",
++  icon: icons.codeBlock,
++  active: state => !!blockTypeIsActive(state, nodeType, {}),
++  enable: state => toggleBlockType(nodeType, {})(state),
++  run: toggleBlockType(nodeType, {})
++});
+ const linkItem = markType => new MenuItem({
+   title: "Add or remove link",
+   icon: icons.link,
+@@ -1973,7 +2008,7 @@
+ });
+ 
+ // Items that should be hidden when selection is inside a table
+-const HIDE_IN_TABLE = new Set(['bulletList', 'orderedList', 'h1', 'h2', 'h3', 'imageUpload', 'code', 'insertTable', 'strike', 'copilot']);
++const HIDE_IN_TABLE = new Set(['bulletList', 'orderedList', 'h1', 'h2', 'h3', 'imageUpload', 'code', 'insertTable', 'strike', 'copilot', 'blockquote', 'codeBlock', 'video']);
+ 
+ // Wrap a MenuItem so it's hidden (select → false) when inside a table
+ const hideInTable = (key, item, schema) => {
+@@ -1986,7 +2021,8 @@
+ const buildMenuOptions = (schema, {
+   enabledMenuOptions = ["strong", "em", "code", "link", "undo", "redo", "bulletList", "orderedList"],
+   onImageUpload = () => {},
+-  onCopilotClick = () => {}
++  onCopilotClick = () => {},
++  onVideoClick = null
+ }) => {
+   const availableMenuOptions = {
+     strong: markItem(schema.marks.strong, {
+@@ -2006,6 +2042,9 @@
+       icon: icons.strike
+     }),
+     link: linkItem(schema.marks.link),
++    blockquote: schema.nodes.blockquote ? blockquoteItem(schema.nodes.blockquote) : null,
++    codeBlock: schema.nodes.code_block ? codeBlockItem(schema.nodes.code_block) : null,
++    video: onVideoClick ? videoItem(onVideoClick) : null,
+     bulletList: wrapListItem(schema.nodes.bullet_list, {
+       title: "Wrap in bullet list",
+       icon: icons.bulletList
+@@ -5530,7 +5569,8 @@
+   placeholder,
+   methods: {
+     onImageUpload,
+-    onCopilotClick
++    onCopilotClick,
++    onVideoClick
+   } = {},
+   plugins = [],
+   enabledMenuOptions,
+@@ -5544,7 +5584,8 @@
+   content: buildMenuOptions(schema, {
+     enabledMenuOptions,
+     onImageUpload,
+-    onCopilotClick
++    onCopilotClick,
++    onVideoClick
+   })
+ }), new Plugin({
+   props: {

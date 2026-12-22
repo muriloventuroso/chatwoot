@@ -1,4 +1,6 @@
 class WebhookListener < BaseListener
+  include WebhookListener::InternalChatEvents
+
   def conversation_status_changed(event)
     conversation = extract_conversation_and_account(event)[0]
     changed_attributes = extract_changed_attributes(event)
@@ -42,7 +44,7 @@ class WebhookListener < BaseListener
     return unless message.incoming?
 
     payload = message.webhook_data.merge(event: __method__.to_s)
-    deliver_account_webhooks(payload, message.account)
+    deliver_account_webhooks(payload, message.account, inbox_id: message.inbox_id)
   end
 
   def message_outgoing(event)
@@ -52,7 +54,7 @@ class WebhookListener < BaseListener
     return unless message.outgoing?
 
     payload = message.webhook_data.merge(event: __method__.to_s)
-    deliver_account_webhooks(payload, message.account)
+    deliver_account_webhooks(payload, message.account, inbox_id: message.inbox_id)
   end
 
   def message_updated(event)
@@ -93,7 +95,7 @@ class WebhookListener < BaseListener
     inbox, account = extract_inbox_and_account(event)
     inbox_webhook_data = Inbox::EventDataPresenter.new(inbox).webhook_data
     payload = inbox_webhook_data.merge(event: __method__.to_s)
-    deliver_account_webhooks(payload, account)
+    deliver_account_webhooks(payload, account, inbox_id: inbox.id)
   end
 
   def inbox_updated(event)
@@ -103,6 +105,30 @@ class WebhookListener < BaseListener
 
     inbox_webhook_data = Inbox::EventDataPresenter.new(inbox).webhook_data
     payload = inbox_webhook_data.merge(event: __method__.to_s, changed_attributes: changed_attributes)
+    deliver_account_webhooks(payload, account, inbox_id: inbox.id)
+  end
+
+  def article_created(event)
+    article, account = extract_article_and_account(event)
+    payload = article.webhook_data.merge(event: 'article_created')
+    deliver_account_webhooks(payload, account)
+  end
+
+  def article_updated(event)
+    article, account = extract_article_and_account(event)
+    changed_attributes = extract_changed_attributes(event)
+    return if changed_attributes.blank?
+
+    payload = article.webhook_data.merge(event: 'article_updated', changed_attributes: changed_attributes)
+    deliver_account_webhooks(payload, account)
+  end
+
+  def article_deleted(event)
+    article_data = event.data[:article_data]
+    account = Account.find_by(id: article_data.dig(:account, :id))
+    return if account.nil?
+
+    payload = article_data.merge(event: 'article_deleted')
     deliver_account_webhooks(payload, account)
   end
 
@@ -118,20 +144,6 @@ class WebhookListener < BaseListener
     handle_typing_status(__method__.to_s, event)
   end
 
-  %i[internal_chat_message_created internal_chat_message_updated internal_chat_message_deleted].each do |event_name|
-    define_method(event_name) do |event|
-      message = event.data[:message]
-      payload = internal_chat_message_payload(message).merge(event: event_name.to_s)
-      deliver_account_webhooks(payload, message.account)
-    end
-  end
-
-  def internal_chat_channel_updated(event)
-    channel = event.data[:channel]
-    payload = internal_chat_channel_payload(channel).merge(event: __method__.to_s)
-    deliver_account_webhooks(payload, channel.account)
-  end
-
   def provider_event_received(event)
     inbox, account = extract_inbox_and_account(event)
 
@@ -142,7 +154,7 @@ class WebhookListener < BaseListener
       provider_event: event.data[:event],
       provider_event_data: event.data[:payload]
     }
-    deliver_account_webhooks(payload, account)
+    deliver_account_webhooks(payload, account, inbox_id: inbox.id)
   end
 
   private
@@ -161,36 +173,15 @@ class WebhookListener < BaseListener
     deliver_webhook_payloads(payload, inbox)
   end
 
-  def internal_chat_message_payload(message)
-    {
-      id: message.id,
-      content: message.content,
-      content_type: message.content_type,
-      internal_chat_channel_id: message.internal_chat_channel_id,
-      sender: message.sender&.push_event_data,
-      account_id: message.account_id,
-      created_at: message.created_at,
-      updated_at: message.updated_at
-    }
-  end
-
-  def internal_chat_channel_payload(channel)
-    {
-      id: channel.id,
-      name: channel.name,
-      channel_type: channel.channel_type,
-      account_id: channel.account_id,
-      created_at: channel.created_at,
-      updated_at: channel.updated_at
-    }
-  end
-
-  def deliver_account_webhooks(payload, account)
+  # A webhook set to one inbox gets only that inbox's events. An event that belongs to no inbox
+  # (contact, help center article, internal chat) is not about another inbox either, so it still
+  # reaches every webhook subscribed to it (#1125).
+  def deliver_account_webhooks(payload, account, inbox_id: nil)
     return unless account.api_and_webhooks_enabled?
 
     account.webhooks.account_type.each do |webhook|
       next unless webhook.subscriptions.include?(payload[:event])
-      next if payload[:inbox].present? && webhook.inbox_id.present? && webhook.inbox_id != payload[:inbox][:id]
+      next if inbox_id.present? && webhook.inbox_id.present? && webhook.inbox_id != inbox_id
 
       WebhookJob.perform_later(webhook.url, payload, :account_webhook,
                                secret: webhook.secret,
@@ -206,8 +197,12 @@ class WebhookListener < BaseListener
                              secret: inbox.channel.secret, delivery_id: SecureRandom.uuid)
   end
 
+  # Nothing about the WhatsApp groups system inbox leaves the app (#1138): a group the upgrade has not
+  # moved yet still receives there, unseen.
   def deliver_webhook_payloads(payload, inbox)
-    deliver_account_webhooks(payload, inbox.account)
+    return if Whatsapp::Groups::SystemInbox.system?(inbox)
+
+    deliver_account_webhooks(payload, inbox.account, inbox_id: inbox.id)
     deliver_api_inbox_webhooks(payload, inbox)
   end
 end

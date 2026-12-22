@@ -4,7 +4,6 @@ import { provideSidebarContext, useSidebarResize } from './provider';
 import { useAccount } from 'dashboard/composables/useAccount';
 import { useConfig } from 'dashboard/composables/useConfig';
 import { useKbd } from 'dashboard/composables/utils/useKbd';
-import { useUISettings } from 'dashboard/composables/useUISettings';
 import { useCommandBar } from '@chatwoot/jumpbar';
 import { useMapGetter } from 'dashboard/composables/store';
 import { useStore } from 'vuex';
@@ -18,7 +17,10 @@ import Button from 'dashboard/components-next/button/Button.vue';
 import SidebarGroup from './SidebarGroup.vue';
 import SidebarProfileMenu from './SidebarProfileMenu.vue';
 import SidebarChangelogCard from './SidebarChangelogCard.vue';
+import SidebarTrialCard from './SidebarTrialCard.vue';
 import SidebarChangelogButton from './SidebarChangelogButton.vue';
+import YearInReviewBanner from '../year-in-review/YearInReviewBanner.vue';
+import { useTrialStatus } from 'dashboard/composables/useTrialStatus';
 import ChannelLeaf from './ChannelLeaf.vue';
 import ChannelIcon from 'next/icon/ChannelIcon.vue';
 import EmojiIcon from 'next/emoji-icon-picker/EmojiIcon.vue';
@@ -47,6 +49,7 @@ const emit = defineEmits([
 ]);
 
 const { accountScopedRoute, isOnChatwootCloud } = useAccount();
+const { isTrialing, isTrialWithoutCard } = useTrialStatus();
 const { isEnterprise } = useConfig();
 const store = useStore();
 
@@ -62,6 +65,13 @@ const { t } = useI18n();
 const isACustomBrandedInstance = useMapGetter(
   'globalConfig/isACustomBrandedInstance'
 );
+// The trial card takes the changelog's place while an account is trialing.
+const showChangelog = computed(
+  () =>
+    isOnChatwootCloud.value &&
+    !isACustomBrandedInstance.value &&
+    !isTrialing.value
+);
 const isRTL = useMapGetter('accounts/isRTL');
 
 const { width: windowWidth } = useWindowSize();
@@ -73,19 +83,15 @@ const isFeatureEnabledonAccount = useMapGetter(
   'accounts/isFeatureEnabledonAccount'
 );
 
-const isMonitorsAvailable = computed(
-  () =>
-    (isOnChatwootCloud.value || isEnterprise) &&
-    [FEATURE_FLAGS.REPORTS, FEATURE_FLAGS.CONVERSATION_MONITORS].every(flag =>
-      isFeatureEnabledonAccount.value(accountId.value, flag)
-    )
-);
-
-const { uiSettings } = useUISettings();
-const hasCommandBarV2 = computed(
-  // On for everyone; a user with command_bar_v2: false keeps the old bar.
-  () => uiSettings.value.command_bar_v2 !== false
-);
+const isMonitorsAvailable = computed(() => {
+  const isEnabled = flag =>
+    isFeatureEnabledonAccount.value(accountId.value, flag);
+  if (!(isOnChatwootCloud.value || isEnterprise)) return false;
+  if (!isEnabled(FEATURE_FLAGS.REPORTS)) return false;
+  return (
+    isEnabled(FEATURE_FLAGS.CONVERSATION_MONITORS) || isTrialWithoutCard.value
+  );
+});
 
 const hasAdvancedAssignment = computed(() => {
   return isFeatureEnabledonAccount.value(
@@ -111,10 +117,10 @@ const hasFilteredUnreadCounts = computed(() => {
   );
 });
 
-const hasDataImport = computed(() => {
+const hasCaptainMcpServers = computed(() => {
   return isFeatureEnabledonAccount.value(
     accountId.value,
-    FEATURE_FLAGS.DATA_IMPORT
+    FEATURE_FLAGS.CAPTAIN_MCP_SERVERS
   );
 });
 
@@ -272,7 +278,9 @@ const getSidebarSectionSort = useMapGetter(
 
 onMounted(() => {
   store.dispatch('labels/get');
-  store.dispatch('inboxes/get');
+  store
+    .dispatch('inboxes/get')
+    .then(() => store.dispatch('inboxes/refreshProviderConnections'));
   store.dispatch('notifications/unReadCount');
   store.dispatch('teams/get');
   store.dispatch('attributes/get');
@@ -610,8 +618,16 @@ const menuItems = computed(() => {
         },
         {
           name: 'Tools',
-          label: t('SIDEBAR.CAPTAIN_TOOLS'),
-          activeOn: ['captain_tools_index', 'captain_tools_explore'],
+          label: hasCaptainMcpServers.value
+            ? t('SIDEBAR.CAPTAIN_TOOLS_AND_MCP')
+            : t('SIDEBAR.CAPTAIN_TOOLS'),
+          activeOn: [
+            'captain_tools_index',
+            'captain_tools_installed',
+            'captain_tools_custom',
+            'captain_tools_explore',
+            'captain_mcp_servers_index',
+          ],
           to: accountScopedRoute('captain_assistants_index', {
             navigationPath: 'captain_tools_index',
           }),
@@ -943,6 +959,12 @@ const menuItems = computed(() => {
           to: accountScopedRoute('agent_bots'),
         },
         {
+          name: 'Settings Copilot',
+          label: t('SIDEBAR.COPILOT'),
+          icon: 'i-woot-captain',
+          to: accountScopedRoute('copilot_settings_index'),
+        },
+        {
           name: 'Settings Macros',
           label: t('SIDEBAR.MACROS'),
           icon: 'i-lucide-toy-brick',
@@ -960,16 +982,12 @@ const menuItems = computed(() => {
           icon: 'i-lucide-blocks',
           to: accountScopedRoute('settings_applications'),
         },
-        ...(hasDataImport.value
-          ? [
-              {
-                name: 'Settings Data',
-                label: t('SIDEBAR.DATA'),
-                icon: 'i-lucide-database',
-                to: accountScopedRoute('settings_data_imports'),
-              },
-            ]
-          : []),
+        {
+          name: 'Settings Data',
+          label: t('SIDEBAR.DATA'),
+          icon: 'i-lucide-database',
+          to: accountScopedRoute('settings_data_imports'),
+        },
         {
           name: 'Settings Audit Logs',
           label: t('SIDEBAR.AUDIT_LOGS'),
@@ -1081,48 +1099,33 @@ const menuItems = computed(() => {
         </template>
       </div>
       <div
-        class="flex gap-2"
+        class="flex gap-2 min-w-0"
         :class="isEffectivelyCollapsed ? 'flex-col items-center' : 'px-2'"
       >
         <div
-          v-if="hasCommandBarV2 && !isEffectivelyCollapsed"
-          class="flex items-center w-full h-7 rounded-lg outline outline-1 outline-n-weak bg-n-button-color transition-all duration-100 ease-out"
+          v-if="!isEffectivelyCollapsed"
+          class="flex items-center w-full min-w-0 h-7 rounded-lg outline outline-1 outline-n-weak bg-n-button-color transition-all duration-100 ease-out"
         >
           <RouterLink
             :to="{ name: 'search' }"
-            class="flex flex-grow gap-2 items-center px-2 py-1 h-7"
+            class="flex flex-grow gap-2 items-center px-2 py-1 min-w-0 h-7"
           >
             <span
               class="flex-shrink-0 i-lucide-search size-4 text-n-slate-10"
             />
-            <span class="flex-grow text-start text-n-slate-10">
+            <span class="flex-grow min-w-0 truncate text-start text-n-slate-10">
               {{ t('COMBOBOX.SEARCH_PLACEHOLDER') }}
             </span>
           </RouterLink>
           <button
             type="button"
-            class="px-2 h-full text-xs tracking-wide rounded-e-lg text-n-slate-10 hover:text-n-slate-12 hover:bg-n-alpha-2 dark:hover:bg-n-slate-9/30"
+            class="flex-shrink-0 px-2 h-full text-xs tracking-wide whitespace-nowrap rounded-e-lg text-n-slate-10 hover:text-n-slate-12 hover:bg-n-alpha-2 dark:hover:bg-n-slate-9/30"
             :title="t('COMMAND_BAR.SEARCH_PLACEHOLDER')"
             @click="commandBar.open()"
           >
             {{ searchShortcut }}
           </button>
         </div>
-        <RouterLink
-          v-else-if="!isEffectivelyCollapsed"
-          :to="{ name: 'search' }"
-          class="flex gap-2 items-center px-2 py-1 w-full h-7 rounded-lg outline outline-1 outline-n-weak bg-n-button-color transition-all duration-100 ease-out"
-        >
-          <span class="flex-shrink-0 i-lucide-search size-4 text-n-slate-10" />
-          <span class="flex-grow text-start text-n-slate-10">
-            {{ t('COMBOBOX.SEARCH_PLACEHOLDER') }}
-          </span>
-          <span
-            class="hidden tracking-wide pointer-events-none select-none text-n-slate-10"
-          >
-            {{ searchShortcut }}
-          </span>
-        </RouterLink>
         <RouterLink
           v-else
           :to="{ name: 'search' }"
@@ -1170,20 +1173,12 @@ const menuItems = computed(() => {
       <div
         class="pointer-events-none absolute inset-x-0 -top-[1.938rem] h-8 bg-gradient-to-t from-n-background to-transparent"
       />
-      <SidebarChangelogCard
-        v-if="
-          isOnChatwootCloud &&
-          !isACustomBrandedInstance &&
-          !isEffectivelyCollapsed
-        "
+      <YearInReviewBanner
+        v-if="!isACustomBrandedInstance && !isEffectivelyCollapsed"
       />
-      <SidebarChangelogButton
-        v-if="
-          isOnChatwootCloud &&
-          !isACustomBrandedInstance &&
-          isEffectivelyCollapsed
-        "
-      />
+      <SidebarTrialCard v-if="isOnChatwootCloud && !isEffectivelyCollapsed" />
+      <SidebarChangelogCard v-if="showChangelog && !isEffectivelyCollapsed" />
+      <SidebarChangelogButton v-if="showChangelog && isEffectivelyCollapsed" />
       <div
         class="px-1 py-1.5 flex-shrink-0 flex w-full z-50 gap-2 items-center border-t border-n-weak shadow-[0px_-2px_4px_0px_rgba(27,28,29,0.02)]"
         :class="isEffectivelyCollapsed ? 'justify-center' : 'justify-between'"

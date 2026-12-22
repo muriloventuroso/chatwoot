@@ -10,7 +10,11 @@ import WootWizard from 'components/ui/Wizard.vue';
 import FloatingVue from 'floating-vue';
 import WootUiKit from 'dashboard/components';
 import App from 'dashboard/App.vue';
-import i18nMessages from 'dashboard/i18n';
+import {
+  englishMessages,
+  installLocaleLoader,
+  setBootLocale,
+} from 'dashboard/i18n/loader';
 import createAxios from 'dashboard/helper/APIHelper';
 
 import commonHelpers, { isJSONValid } from 'dashboard/helper/commons';
@@ -30,6 +34,8 @@ import { domPurifyConfig } from 'shared/helpers/HTMLSanitizer.js';
 
 import { vResizeObserver } from '@vueuse/components';
 import { directive as onClickaway } from 'vue3-click-away';
+import { bindDateLocale } from 'shared/helpers/localizedDate';
+import { bindDatePickerLocale } from 'dashboard/helper/datePickerLocale';
 
 import 'floating-vue/dist/style.css';
 import '@chatwoot/viz/style.css';
@@ -37,8 +43,14 @@ import '@chatwoot/viz/style.css';
 const i18n = createI18n({
   legacy: false, // https://github.com/intlify/vue-i18n/issues/1902
   locale: 'en',
-  messages: i18nMessages,
+  fallbackLocale: 'en',
+  messages: { en: englishMessages },
 });
+installLocaleLoader(i18n);
+// The server-resolved language is downloaded while the page loads, and the app mounts with it.
+const bootLocale = setBootLocale(window.chatwootConfig?.selectedLocale);
+bindDateLocale(i18n);
+bindDatePickerLocale();
 
 sync(store, router);
 
@@ -127,6 +139,7 @@ initializeChatwootEvents();
 initializeAnalyticsEvents();
 initalizeRouter();
 
-window.onload = () => {
+window.onload = async () => {
+  await bootLocale;
   app.mount('#app');
 };

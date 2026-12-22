@@ -77,10 +77,15 @@ useKeyboardEvents({
 });
 
 // The files of an imported history that the inbox's automatic fetch left behind, for one
-// conversation: somebody reading an old group is who needs them.
+// conversation: somebody reading an old group is who needs them. A group's conversation is kept
+// in the system inbox, which an agent's inbox list does not hold, and its files are fetched
+// through the inboxes that delivered them.
 const canFetchHistoryMedia = computed(() => {
   const inbox = store.getters['inboxes/getInbox'](currentChat.value.inbox_id);
-  return isSessionLayerProvider(inbox?.provider);
+  return (
+    isSessionLayerProvider(inbox?.provider) ||
+    currentChat.value.group_type === 'group'
+  );
 });
 
 const fetchHistoryMedia = async () => {
@@ -91,6 +96,7 @@ const fetchHistoryMedia = async () => {
     useAlert(t('CONVERSATION.HISTORY_MEDIA.DOWNLOAD_ALL_ERROR'));
   }
 };
+const autoTranslate = computed(() => store.getters.getAutoTranslate);
 
 const actionMenuItems = computed(() => {
   const items = [];
@@ -163,6 +169,19 @@ const actionMenuItems = computed(() => {
     });
   }
 
+  const { enabled, disabledInConversation, language } = autoTranslate.value;
+  if (enabled) {
+    items.push({
+      icon: 'i-lucide-languages',
+      label: disabledInConversation
+        ? t('CONVERSATION.HEADER.AUTO_TRANSLATE.TURN_ON')
+        : t('CONVERSATION.HEADER.AUTO_TRANSLATE.TURN_OFF'),
+      hint: disabledInConversation ? '' : language,
+      action: 'auto_translate',
+      value: 'auto_translate',
+    });
+  }
+
   return items;
 });
 
@@ -193,6 +212,23 @@ const deleteConversation = async () => {
   }
 };
 
+const toggleAutoTranslate = async () => {
+  const disabled = !autoTranslate.value.disabledInConversation;
+  try {
+    await store.dispatch('setConversationAutoTranslate', {
+      conversationId: currentChat.value.id,
+      disabled,
+    });
+    useAlert(
+      disabled
+        ? t('CONVERSATION.HEADER.AUTO_TRANSLATE.TURNED_OFF')
+        : t('CONVERSATION.HEADER.AUTO_TRANSLATE.TURNED_ON')
+    );
+  } catch {
+    useAlert(t('CONVERSATION.HEADER.AUTO_TRANSLATE.UPDATE_FAILED'));
+  }
+};
+
 const handleActionClick = ({ action }) => {
   toggleDropdown(false);
 
@@ -214,6 +250,8 @@ const handleActionClick = ({ action }) => {
     deleteDialogRef.value.open();
   } else if (action === 'fetch_history_media') {
     fetchHistoryMedia();
+  } else if (action === 'auto_translate') {
+    toggleAutoTranslate();
   }
 };
 
@@ -269,7 +307,16 @@ onUnmounted(() => {
         :menu-items="actionMenuItems"
         class="mt-1 ltr:right-0 rtl:left-0 top-full"
         @action="handleActionClick"
-      />
+      >
+        <template #trailing-icon="{ item }">
+          <span
+            v-if="item.hint"
+            class="flex-shrink-0 ms-auto ps-4 text-sm text-n-slate-11"
+          >
+            {{ item.hint }}
+          </span>
+        </template>
+      </DropdownMenu>
     </div>
     <EmailTranscriptModal
       v-if="showEmailActionsModal"

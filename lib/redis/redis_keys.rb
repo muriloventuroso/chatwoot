@@ -58,6 +58,7 @@ module Redis::RedisKeys
   # SSO Auth Tokens
   USER_SSO_AUTH_TOKEN = 'USER_SSO_AUTH_TOKEN::%<user_id>d::%<token>s'.freeze
   USER_SSO_IMPERSONATOR = 'USER_SSO_IMPERSONATOR::%<user_id>d::%<token>s'.freeze
+  SUPER_ADMIN_MFA_FAILED_ATTEMPTS = 'SUPER_ADMIN_MFA_FAILED_ATTEMPTS::%<user_id>d'.freeze
 
   ## Online Status Keys
   # hash containing user_id key and status as value
@@ -87,6 +88,11 @@ module Redis::RedisKeys
   # When the newest message a delivery or read receipt answered was sent, per contact and
   # inbox, for a number lookup that was still waiting on the provider when it arrived.
   WHATSAPP_RECEIPT_SEEN = 'WHATSAPP_RECEIPT_SEEN::%<inbox_id>d::%<contact_id>d'.freeze
+  # A bulk change of the Groups tab (Whatsapp::Groups::Bulk): the operation by id, the inbox's last
+  # one, and the claim of the one whose job runs now, which expires when the job stops writing.
+  WHATSAPP_GROUPS_BULK = 'WHATSAPP_GROUPS_BULK::%<id>s'.freeze
+  WHATSAPP_GROUPS_BULK_CURRENT = 'WHATSAPP_GROUPS_BULK_CURRENT::%<inbox_id>d'.freeze
+  WHATSAPP_GROUPS_BULK_RUNNING = 'WHATSAPP_GROUPS_BULK_RUNNING::%<inbox_id>d'.freeze
   # An automation rule that has already acted on one message, so the content arriving after the
   # placeholder it was stored as does not run that rule a second time.
   AUTOMATION_RULE_MESSAGE_RUN = 'AUTOMATION_RULE_MESSAGE_RUN::%<rule_id>d::%<message_id>d'.freeze
@@ -97,6 +103,8 @@ module Redis::RedisKeys
   # The arrival of a placeholder whose rules were evaluated with those claims written, which is what says
   # a later recovery of that row may evaluate them again.
   AUTOMATION_MESSAGE_ARRIVAL_TRACKED = 'AUTOMATION_MESSAGE_ARRIVAL_TRACKED::%<message_id>d'.freeze
+  # Holds back re-checking a token that cannot send through a Messaging account.
+  WHATSAPP_MESSAGING_ACCOUNT_DENIED = 'WHATSAPP_MESSAGING_ACCOUNT_DENIED::%<channel_id>s::%<access_digest>s'.freeze
 
   ## Sempahores / Locks
   # We don't want to process messages from the same sender concurrently to prevent creating double conversations
@@ -107,6 +115,7 @@ module Redis::RedisKeys
   SLACK_MESSAGE_MUTEX = 'SLACK_MESSAGE_LOCK::%<conversation_id>s::%<reference_id>s'.freeze
   EMAIL_MESSAGE_MUTEX = 'EMAIL_CHANNEL_LOCK::%<inbox_id>s'.freeze
   WHATSAPP_MESSAGE_MUTEX = 'WHATSAPP_MESSAGE_CREATE_LOCK::%<inbox_id>s::%<sender_id>s'.freeze
+  WHATSAPP_CAMPAIGN_MUTEX = 'WHATSAPP_CAMPAIGN_LOCK::%<campaign_id>s'.freeze
   CRM_PROCESS_MUTEX = 'CRM_PROCESS_MUTEX::%<hook_id>s'.freeze
   CAPTAIN_DOCUMENT_SYNC_MUTEX = 'CAPTAIN_DOCUMENT_SYNC_LOCK::%<document_id>s'.freeze
   CAPTAIN_CONVERSATION_FAQ_MUTEX = 'CAPTAIN_CONVERSATION_FAQ_LOCK::%<assistant_id>s::%<language>s'.freeze
@@ -143,4 +152,8 @@ module Redis::RedisKeys
   CAPTAIN_EMAIL_VERIFICATION_EMAIL_SENDS = 'CAPTAIN::EMAIL_VERIFICATION::EMAIL_SENDS::%<email_digest>s'.freeze
   # Email address verified in the conversation
   CAPTAIN_EMAIL_VERIFICATION_VERIFIED = 'CAPTAIN::EMAIL_VERIFICATION::VERIFIED::%<conversation_id>d'.freeze
+
+  ## Captain MCP servers
+  # MCP server an OAuth sign-in started for, keyed by the OAuth state, so the callback finds the server
+  CAPTAIN_MCP_OAUTH_STATE = 'CAPTAIN::MCP::OAUTH_STATE::%<state>s'.freeze
 end

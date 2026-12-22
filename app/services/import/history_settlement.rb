@@ -56,6 +56,7 @@ module Import::HistorySettlement
     settled = (archived + gap).compact
     settled.group_by(&:conversation).each do |conversation, rows|
       stamp_activity(conversation, rows)
+      stamp_last_message(conversation, rows)
       stamp_waiting(conversation, rows)
       stamp_seen(conversation, rows)
       stamp_contact(conversation, rows)
@@ -122,6 +123,18 @@ module Import::HistorySettlement
               conversation.last_activity_at >= newest
 
     conversation.update_columns(last_activity_at: newest) # rubocop:disable Rails/SkipsModelValidations
+  end
+
+  # The clock upstream's last-message sort reads, which the message callback keeps for live
+  # traffic. It counts public messages alone and only ever moves forward, so the newest
+  # public row of the batch is all it needs, on a thread this run opened or one that existed.
+  # The instance is the one ChatList.refresh broadcasts, so it carries the new value too.
+  def stamp_last_message(conversation, rows)
+    newest = rows.select(&:public_chat_message?).filter_map(&:created_at).max
+    return if newest.blank? || Conversation.advance_last_message_at(conversation.id, newest).zero?
+
+    conversation.last_message_at = newest
+    conversation.clear_attribute_changes([:last_message_at])
   end
 
   # The clock the queue and the unattended reports read. Live traffic keeps it by hand: a
@@ -246,8 +259,14 @@ module Import::HistorySettlement
   # The oldest message the contact sent that nothing of ours came after.
   def first_unanswered(rows)
     answered_at = rows.select(&:outgoing?).filter_map(&:created_at).max
-    pending = rows.select { |row| row.incoming? && (answered_at.blank? || row.created_at > answered_at) }
+    pending = written_by_customer(rows).select { |row| answered_at.blank? || row.created_at > answered_at }
     pending.first&.created_at
+  end
+
+  # Another of the account's numbers writing in a WhatsApp group replica is not the customer
+  # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR): it starts no wait and answers none, as on live traffic.
+  def written_by_customer(rows)
+    rows.select { |row| row.incoming? && !row.account_echo? }
   end
 end
 

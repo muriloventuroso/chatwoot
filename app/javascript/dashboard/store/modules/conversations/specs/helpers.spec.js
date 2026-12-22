@@ -1,11 +1,32 @@
 import { describe, it, expect } from 'vitest';
 import {
+  applyPageFilters,
   applyRoleFilter,
   isStaleConversation,
   sortComparator,
 } from '../helpers';
 
 describe('Conversation Helpers', () => {
+  describe('#applyPageFilters by inbox', () => {
+    it("keeps a group's replica in its own inbox only", () => {
+      const replica = { status: 'open', inbox_id: 2, group_replica: true };
+      expect(applyPageFilters(replica, { inboxId: 2, status: 'open' })).toBe(
+        true
+      );
+      expect(applyPageFilters(replica, { inboxId: 3, status: 'open' })).toBe(
+        false
+      );
+    });
+
+    it('keeps the inbox of any other conversation as the only match', () => {
+      const chat = { status: 'open', inbox_id: 2 };
+      expect(applyPageFilters(chat, { inboxId: 2, status: 'open' })).toBe(true);
+      expect(applyPageFilters(chat, { inboxId: 3, status: 'open' })).toBe(
+        false
+      );
+    });
+  });
+
   describe('#isStaleConversation', () => {
     it('is stale when the incoming row is older than the stored one', () => {
       expect(
@@ -251,6 +272,61 @@ describe('Conversation Helpers', () => {
         expect(
           applyRoleFilter(
             conversationWithDifferentAssignee,
+            role,
+            permissions,
+            currentUserId
+          )
+        ).toBe(false);
+      });
+
+      it('returns true for conversations the user participates in', () => {
+        const participatingConversations = [
+          { meta: { assignee: null, participant_ids: [1] } },
+          { meta: { assignee: { id: 2 }, participant_ids: [3, 1] } },
+        ];
+
+        participatingConversations.forEach(conversation => {
+          expect(
+            applyRoleFilter(conversation, role, permissions, currentUserId)
+          ).toBe(true);
+        });
+      });
+
+      it('returns false when other users participate in the conversation', () => {
+        expect(
+          applyRoleFilter(
+            { meta: { assignee: { id: 2 }, participant_ids: [3] } },
+            role,
+            permissions,
+            currentUserId
+          )
+        ).toBe(false);
+      });
+    });
+
+    describe('with unassigned and participating permissions', () => {
+      const role = 'custom_role';
+      const permissions = [
+        'conversation_unassigned_manage',
+        'conversation_participating_manage',
+      ];
+      const currentUserId = 1;
+
+      it('returns true for conversations assigned to others that the user participates in', () => {
+        expect(
+          applyRoleFilter(
+            { meta: { assignee: { id: 2 }, participant_ids: [1] } },
+            role,
+            permissions,
+            currentUserId
+          )
+        ).toBe(true);
+      });
+
+      it('returns false for conversations assigned to others without the user', () => {
+        expect(
+          applyRoleFilter(
+            { meta: { assignee: { id: 2 }, participant_ids: [3] } },
             role,
             permissions,
             currentUserId

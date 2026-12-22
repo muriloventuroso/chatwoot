@@ -61,7 +61,7 @@ class Notification < ApplicationRecord # rubocop:disable Metrics/ClassLength
   # Project notifications have a Project or ProjectTask primary actor instead of a conversation.
   PROJECT_NOTIFICATION_TYPES = %w[project_task_assignment project_task_comment project_task_due project_member_added].freeze
 
-  enum notification_type: NOTIFICATION_TYPES
+  enum :notification_type, NOTIFICATION_TYPES
 
   before_create :set_last_activity_at
   after_create_commit :process_notification_delivery, :dispatch_create_event
@@ -71,14 +71,22 @@ class Notification < ApplicationRecord # rubocop:disable Metrics/ClassLength
   PRIMARY_ACTORS = ['Conversation', 'InternalChat::Channel', 'Project', 'ProjectTask'].freeze
 
   # A member without internal chat access keeps their internal chat notifications stored, but they are
-  # not listed, fetched or delivered while the access is off.
+  # not listed, fetched or delivered while the access is off. Nobody's are about a conversation of the
+  # WhatsApp groups system inbox, which nobody sees since #1138, administrators included.
   scope :visible_to, lambda { |account_user|
-    next all if account_user && FeatureAccess.new(account_user.account).allows?(account_user, 'internal_chat.access')
+    visible = outside_group_system_inbox
+    next visible if account_user && FeatureAccess.new(account_user.account).allows?(account_user, 'internal_chat.access')
 
-    where.not(notification_type: INTERNAL_CHAT_NOTIFICATION_TYPES)
+    visible.where.not(notification_type: INTERNAL_CHAT_NOTIFICATION_TYPES)
+  }
+  scope :outside_group_system_inbox, lambda {
+    hidden = Conversation.where(inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id)).select(:id)
+    where.not(primary_actor_type: 'Conversation').or(where.not(primary_actor_id: hidden))
   }
 
   def visible_to_recipient?
+    return false if primary_actor.is_a?(Conversation) && Whatsapp::Groups::SystemInbox.system?(primary_actor.inbox)
+
     INTERNAL_CHAT_NOTIFICATION_TYPES.exclude?(notification_type) ||
       FeatureAccess.new(account).allows?(account.account_users.find_by(user: user), 'internal_chat.access')
   end

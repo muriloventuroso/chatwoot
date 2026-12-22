@@ -16,6 +16,9 @@ const endPoints = {
   availabilityUpdate: {
     url: '/api/v1/profile/availability',
   },
+  workPreferences: {
+    url: '/api/v1/profile/work_preferences',
+  },
   logout: {
     url: 'auth/sign_out',
   },

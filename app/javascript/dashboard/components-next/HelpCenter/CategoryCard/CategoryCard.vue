@@ -67,7 +67,7 @@ const description = computed(() => {
 });
 
 const hasDescription = computed(() => {
-  return !!props.description;
+  return props.description?.length > 0;
 });
 
 const handleClick = slug => {

@@ -5,6 +5,7 @@ import { onBeforeRouteLeave } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { OnClickOutside } from '@vueuse/components';
 import { useAlert } from 'dashboard/composables';
+import { useMapGetter } from 'dashboard/composables/store.js';
 import { ARTICLE_EDITOR_MENU_OPTIONS } from 'dashboard/constants/editor';
 import allLocales from 'shared/constants/locales.js';
 
@@ -17,6 +18,7 @@ import ArticleEditorHeader from 'dashboard/components-next/HelpCenter/Pages/Arti
 import ArticleEditorControls from 'dashboard/components-next/HelpCenter/Pages/ArticleEditorPage/ArticleEditorControls.vue';
 import ArticleDiffPanel from 'dashboard/components-next/HelpCenter/Pages/ArticleEditorPage/ArticleDiffPanel.vue';
 import AddTranslationDialog from 'dashboard/components-next/HelpCenter/Pages/ArticlePage/AddTranslationDialog.vue';
+import ArticleVersionHistoryPanel from 'dashboard/components-next/HelpCenter/Pages/ArticleEditorPage/ArticleVersionHistoryPanel.vue';
 
 const props = defineProps({
   article: {
@@ -35,6 +37,14 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
+  hasNewerVersion: {
+    type: Boolean,
+    default: false,
+  },
+  isRestoring: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 const emit = defineEmits([
@@ -45,6 +55,8 @@ const emit = defineEmits([
   'previewArticle',
   'createArticle',
   'switchTranslation',
+  'reloadArticle',
+  'restoreVersion',
 ]);
 
 const { t } = useI18n();
@@ -66,7 +78,10 @@ const localTitle = ref(effectiveTitle());
 const localContent = ref(effectiveContent());
 
 const diffPanelRef = ref(null);
+const historyPanelRef = ref(null);
 const editorRef = useTemplateRef('editorRef');
+
+const articleUiFlags = useMapGetter('articles/uiFlags');
 
 const hasPendingUploads = () => !!editorRef.value?.hasPendingUploads();
 
@@ -139,11 +154,17 @@ const switchTranslation = ({ value }) => {
 
 // Files picked between the create dispatch and its redirect would die with
 // this editor instance; hold them off for that window.
-const uploadsBlockedMessage = computed(() =>
-  isNewArticle.value && props.isUpdating
-    ? t('HELP_CENTER.EDIT_ARTICLE_PAGE.HEADER.CREATE_IN_PROGRESS')
-    : ''
-);
+const uploadsBlockedMessage = computed(() => {
+  if (isNewArticle.value && props.isUpdating) {
+    return t('HELP_CENTER.EDIT_ARTICLE_PAGE.HEADER.CREATE_IN_PROGRESS');
+  }
+  if (props.isRestoring) {
+    return t(
+      'HELP_CENTER.EDIT_ARTICLE_PAGE.VERSION_HISTORY.RESTORE_IN_PROGRESS'
+    );
+  }
+  return '';
+});
 
 onBeforeRouteLeave(() => {
   // Always let the post-create redirect through: blocking it strands a "new"
@@ -195,8 +216,16 @@ watch(
   }
 );
 
+// A new article has no id to save to yet, so hand every edit to the page right
+// away; a debounced save would die with this editor when the create redirects.
 const scheduleSave = () => {
-  if (isNewArticle.value) return;
+  if (isNewArticle.value) {
+    emit('saveArticle', {
+      title: localTitle.value,
+      content: localContent.value,
+    });
+    return;
+  }
   debouncedSave();
 };
 
@@ -257,6 +286,28 @@ const previewArticle = () => {
   emit('previewArticle');
 };
 
+// Drop the queued save first, or it can land during the fetch and overwrite the newer version being loaded.
+const reloadArticle = () => {
+  cancelSave();
+  emit('reloadArticle');
+};
+
+const restoreVersion = versionId => {
+  const isPublishingOrDiscarding = articleUiFlags.value(
+    props.article.id
+  ).isUpdating;
+  if (isSaving.value || props.isUpdating || isPublishingOrDiscarding) {
+    useAlert(t('HELP_CENTER.EDIT_ARTICLE_PAGE.HEADER.SAVE_IN_PROGRESS'));
+    return;
+  }
+  if (hasPendingUploads()) {
+    useAlert(t('HELP_CENTER.EDIT_ARTICLE_PAGE.HEADER.UPLOAD_IN_PROGRESS'));
+    return;
+  }
+  historyPanelRef.value?.close();
+  emit('restoreVersion', versionId);
+};
+
 const handleCreateArticle = event => {
   if (!isNewArticle.value) return;
   const title = event?.target?.value || '';
@@ -269,6 +320,8 @@ const handleCreateArticle = event => {
   }
   emit('createArticle', { title, content: localContent.value });
 };
+
+defineExpose({ syncLocalState });
 </script>
 
 <template>
@@ -282,11 +335,19 @@ const handleCreateArticle = event => {
         :pending-changes="hasPendingChanges"
         :is-saving="isSaving"
         :has-pending-uploads="hasPendingUploads"
+        :has-newer-version="hasNewerVersion"
         @go-back="onClickGoBack"
         @preview-article="previewArticle"
         @show-diff="diffPanelRef?.open()"
+        @show-history="historyPanelRef?.open()"
+        @reload-article="reloadArticle"
       />
       <ArticleDiffPanel ref="diffPanelRef" :article="article" />
+      <ArticleVersionHistoryPanel
+        ref="historyPanelRef"
+        :article="article"
+        @restore="restoreVersion"
+      />
     </template>
     <template #content>
       <div class="flex flex-col gap-3 pl-4 mb-3 rtl:pr-3 rtl:pl-0">

@@ -157,10 +157,6 @@ const handleArticleAction = ({ action, value }) => {
   actions[action]?.();
 };
 
-const updateMeta = meta => {
-  emit('saveArticle', { meta });
-};
-
 onMounted(() => {
   if (categorySlugFromRoute.value && isNewArticle.value) {
     // Assign category from slug if there is one
@@ -260,10 +256,7 @@ onMounted(() => {
           v-if="openProperties"
           :article="article"
           class="right-0 z-[100] mt-2 xl:left-0 top-full"
-          @save-article="updateMeta"
-          @save-slug="
-            (slug, options = {}) => emit('saveArticle', { slug, ...options })
-          "
+          @save-article="values => emit('saveArticle', values)"
           @preview-article="emit('previewArticle')"
           @close="openProperties = false"
         />

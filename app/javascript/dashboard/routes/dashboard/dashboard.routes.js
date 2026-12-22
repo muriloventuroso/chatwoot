@@ -13,6 +13,7 @@ import { routes as kanbanRoutes } from './kanban/kanban.routes';
 import { routes as projectRoutes } from './projects/projects.routes';
 import dashboardAppsRoutes from './dashboardApps/dashboardApps.routes';
 import internalChatRoutes from './internalChat/internalChat.routes';
+import { routes as copilotRoutes } from './copilot/routes';
 import AppContainer from './Dashboard.vue';
 import Suspended from './suspended/Index.vue';
 import NoAccounts from './noAccounts/Index.vue';
@@ -34,6 +35,7 @@ export default {
         ...captainRoutes,
         ...kanbanRoutes,
         ...projectRoutes,
+        ...copilotRoutes,
         ...inboxRoutes,
         ...conversation.routes,
         ...settings.routes,

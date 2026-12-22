@@ -66,10 +66,9 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
   store_accessor :settings, :auto_resolve_after, :auto_resolve_message, :auto_resolve_ignore_waiting
 
   store_accessor :settings, :audio_transcriptions, :auto_resolve_label, :auto_translate, :translation_provider
-  store_accessor :settings, :captain_models, :captain_features
+  store_accessor :settings, :captain_models, :captain_features, :captain_auto_resolve_mode
   store_accessor :settings, :reporting_timezone
-  store_accessor :settings, :keep_pending_on_bot_failure
-  store_accessor :settings, :captain_auto_resolve_mode, :captain_false_promise_harness_enabled
+  store_accessor :settings, :keep_pending_on_bot_failure, :copilot_classic_layout
   store_accessor :settings, :enforce_mfa
   store_accessor :settings, :disable_company_auto_creation
   # Email only. The dashboard, favicon and PWA stay on the installation's brand; see Brand.
@@ -95,24 +94,36 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
   has_many :categories, dependent: :destroy_async, class_name: '::Category'
   has_many :contacts, dependent: :destroy_async
   has_many :companies, dependent: :destroy_async
-  has_many :conversations, dependent: :destroy_async
+  # Without the conversations of the hidden WhatsApp groups inbox, which nobody sees
+  # (ConversationGroupReplica.outside_group_system_inbox). They go with that inbox.
+  has_many :conversations, -> { outside_group_system_inbox }, dependent: :destroy_async, inverse_of: :account
   has_many :csat_survey_responses, dependent: :destroy_async
   has_many :custom_attribute_definitions, dependent: :destroy_async
   has_many :custom_filters, dependent: :destroy_async
   has_many :dashboard_apps, dependent: :destroy_async
   has_many :data_imports, dependent: :destroy_async
+  has_many :data_exports, dependent: :destroy
   has_many :email_channels, dependent: :destroy_async, class_name: '::Channel::Email'
   has_many :facebook_pages, dependent: :destroy_async, class_name: '::Channel::FacebookPage'
   has_many :instagram_channels, dependent: :destroy_async, class_name: '::Channel::Instagram'
   has_many :tiktok_channels, dependent: :destroy_async, class_name: '::Channel::Tiktok'
+  has_one :shopify_custom_app, dependent: :destroy, class_name: 'Shopify::CustomApp'
   has_many :hooks, dependent: :destroy_async, class_name: 'Integrations::Hook'
-  has_many :inboxes, dependent: :destroy_async
+  # The account's real inboxes. The hidden inbox that kept its WhatsApp group conversations
+  # (Whatsapp::Groups::SystemInbox) is left out, so no listing, lookup by id, plan limit, billing
+  # count or report reaches it.
+  has_many :inboxes, -> { where(whatsapp_groups_system: false) }, dependent: :destroy_async, inverse_of: :account
+  has_one :whatsapp_groups_inbox, -> { where(whatsapp_groups_system: true) }, class_name: 'Inbox', dependent: :destroy_async,
+                                                                              inverse_of: :account
   has_many :internal_chat_categories, class_name: 'InternalChat::Category', dependent: :destroy_async
   has_many :internal_chat_channels, class_name: 'InternalChat::Channel', dependent: :destroy_async
   has_many :labels, dependent: :destroy_async
   has_many :line_channels, dependent: :destroy_async, class_name: '::Channel::Line'
   has_many :mentions, dependent: :destroy_async
-  has_many :messages, dependent: :destroy_async
+  # Same as the conversations: the system inbox's messages are destroyed with its inbox (#1138).
+  has_many :messages, -> { outside_group_system_inbox }, dependent: :destroy_async, inverse_of: :account
+  # And their reporting events (Reportable's association, narrowed): a group counts by its replicas only.
+  has_many :reporting_events, -> { outside_group_system_inbox }, dependent: :destroy, inverse_of: :account
   has_many :notes, dependent: :destroy_async
   has_many :notification_settings, dependent: :destroy_async
   has_many :notifications, dependent: :destroy_async
@@ -134,6 +145,8 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
 
   has_one_attached :contacts_export
   has_one_attached :brand_logo_email
+  include AccountScopedAttachment
+  validates_attachment_within_account :brand_logo_email
 
   enum :locale, LANGUAGES_CONFIG.map { |key, val| [val[:iso_639_1_code], key] }.to_h, prefix: true
   enum :status, { active: 0, suspended: 1 }
@@ -319,6 +332,7 @@ end
 
 Account.prepend_mod_with('Account')
 Account.prepend_mod_with('Account::PlanUsageAndLimits')
+Account.include_mod_with('Account::CloudTrial')
 Account.include_mod_with('AccountBillingIdentity')
 Account.include_mod_with('Concerns::Account')
 Account.include_mod_with('Audit::Account')

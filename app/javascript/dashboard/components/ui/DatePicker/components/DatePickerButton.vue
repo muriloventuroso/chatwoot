@@ -2,9 +2,10 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { dateRanges } from '../helpers/DatePickerHelper';
-import { format, isSameYear, isValid } from 'date-fns';
+import { isSameYear, isValid } from 'date-fns';
 import Icon from 'dashboard/components-next/icon/Icon.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
+import { formatLocalized } from 'shared/helpers/localizedDate';
 
 const props = defineProps({
   selectedStartDate: Date,
@@ -43,11 +44,11 @@ const formatDateRange = computed(() => {
 
   // Always show years when crossing year boundaries
   if (crossesYears) {
-    return `${format(startDate, 'MMM d, yyyy')} - ${format(endDate, 'MMM d, yyyy')}`;
+    return `${formatLocalized(startDate, 'MMM d, yyyy')} - ${formatLocalized(endDate, 'MMM d, yyyy')}`;
   }
 
   // For same year, always show the year for clarity
-  return `${format(startDate, 'MMM d')} - ${format(endDate, 'MMM d, yyyy')}`;
+  return `${formatLocalized(startDate, 'MMM d')} - ${formatLocalized(endDate, 'MMM d, yyyy')}`;
 });
 
 const activeDateRange = computed(

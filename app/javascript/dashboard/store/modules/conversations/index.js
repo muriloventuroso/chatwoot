@@ -1,12 +1,21 @@
 import types from '../../mutation-types';
 import getters, { getSelectedChatConversation } from './getters';
 import actions from './actions';
-import { findPendingMessageIndex, isStaleConversation } from './helpers';
+import {
+  findPendingMessageIndex,
+  insertImported,
+  isStaleConversation,
+} from './helpers';
 import { MESSAGE_STATUS } from 'shared/constants/messages';
 import wootConstants from 'dashboard/constants/globals';
 import { BUS_EVENTS } from '../../../../shared/constants/busEvents';
 import { emitter } from 'shared/helpers/mitt';
 import { CONTENT_TYPES } from 'dashboard/components-next/message/constants.js';
+import {
+  groupMutations,
+  refreshReplicaSnapshots,
+  routeGroupMessage,
+} from './groupConsolidation';
 
 const state = {
   allConversations: [],
@@ -40,44 +49,37 @@ const preserveConversationMessageState = (
   allMessagesLoaded: existingConversation.allMessagesLoaded,
   messages: existingConversation.messages,
   dataFetched: existingConversation.dataFetched,
+  // A group's consolidated timeline keeps the scope its rows were loaded for, so a later check of
+  // the visible replicas can tell when they changed (fetchGroupReplicas).
+  consolidatedReplicas: existingConversation.consolidatedReplicas,
+  consolidatedReplicaIds: existingConversation.consolidatedReplicaIds,
+  messagesConsolidated: existingConversation.messagesConsolidated,
+  groupTimelineStale: existingConversation.groupTimelineStale,
 });
 
-// mutations
-// MessageFinder's page size: a first page shorter than this is the whole thread.
-const MESSAGE_PAGE_SIZE = 20;
-
-const holdsTheStart = chat =>
-  Boolean(
-    chat.allMessagesLoaded ||
-      (chat.dataFetched && chat.messages.length < MESSAGE_PAGE_SIZE)
-  );
-
-// Imported history, and a WhatsApp message delivered late (dated to when it was
-// sent), is older than what the thread shows, so it goes in by time rather than
-// at the end. Older than the first loaded message, it only goes in
-// when the thread is loaded back to its start: otherwise the older pages are
-// still to be fetched, and the first message is the cursor they are fetched
-// from, so putting history in front of it would skip everything in between.
-// It is on the server either way, and paging back brings it.
-const insertByTime = (chat, message) => {
-  const first = chat.messages[0];
-  const before = other =>
-    other.created_at > message.created_at ||
-    (other.created_at === message.created_at && other.id > message.id);
-  if (!first || before(first)) {
-    if (!holdsTheStart(chat)) return;
-    chat.allMessagesLoaded = true;
+// Delayed list responses and websocket events can arrive after a newer reply.
+const advanceLastMessageAt = (conversation, timestamp) => {
+  if (
+    timestamp != null &&
+    (conversation.last_message_at == null ||
+      timestamp > conversation.last_message_at)
+  ) {
+    conversation.last_message_at = timestamp;
   }
-  const at = chat.messages.findIndex(before);
-  chat.messages.splice(at === -1 ? chat.messages.length : at, 0, message);
 };
 
+// mutations
 export const mutations = {
+  ...groupMutations,
   [types.SET_ALL_CONVERSATION](_state, conversationList) {
     const newAllConversations = [..._state.allConversations];
     conversationList.forEach(conversation => {
       const indexInCurrentList = newAllConversations.findIndex(
         c => c.id === conversation.id
+      );
+      advanceLastMessageAt(
+        conversation,
+        newAllConversations[indexInCurrentList]?.last_message_at
       );
       if (indexInCurrentList < 0) {
         newAllConversations.push(conversation);
@@ -101,7 +103,13 @@ export const mutations = {
     const selectedConversation = getConversationById(_state)(
       _state.selectedChatId
     );
+    const previousTimes = new Map(
+      _state.allConversations.map(chat => [chat.id, chat.last_message_at])
+    );
     const replacementList = [...conversationList];
+    replacementList.forEach(chat =>
+      advanceLastMessageAt(chat, previousTimes.get(chat.id))
+    );
     if (selectedConversation) {
       const selectedConversationIndex = replacementList.findIndex(
         conversation => conversation.id === selectedConversation.id
@@ -197,6 +205,15 @@ export const mutations = {
       chat.last_activity_at = lastActivityAt;
     }
   },
+  [types.SET_CONVERSATION_PARTICIPANT_IDS](
+    _state,
+    { conversationId, participantIds }
+  ) {
+    const [chat] = _state.allConversations.filter(c => c.id === conversationId);
+    if (chat) {
+      chat.meta = { ...chat.meta, participant_ids: participantIds };
+    }
+  },
   [types.ASSIGN_PRIORITY](_state, { priority, conversationId }) {
     const [chat] = _state.allConversations.filter(c => c.id === conversationId);
     chat.priority = priority;
@@ -249,13 +266,21 @@ export const mutations = {
     const id = message.conversation_id;
     const existingAttachments = _state.attachments[id] || [];
 
-    const attachmentsToAdd = message.attachments.filter(attachment => {
-      // if the attachment is not already in the store, add it
-      // this is to prevent duplicates
-      return !existingAttachments.some(
-        existingAttachment => existingAttachment.id === attachment.id
-      );
-    });
+    const attachmentsToAdd = message.attachments
+      .filter(attachment => {
+        // if the attachment is not already in the store, add it
+        // this is to prevent duplicates
+        return !existingAttachments.some(
+          existingAttachment => existingAttachment.id === attachment.id
+        );
+      })
+      // The gallery header reads these, which the attachments endpoint adds
+      // and a message's own attachments lack.
+      .map(attachment => ({
+        ...attachment,
+        created_at: message.created_at,
+        sender: message.sender,
+      }));
 
     // replace the attachments in the store
     _state.attachments[id] = [...existingAttachments, ...attachmentsToAdd];
@@ -273,7 +298,10 @@ export const mutations = {
     });
   },
 
-  [types.ADD_MESSAGE]({ allConversations, selectedChatId }, message) {
+  [types.ADD_MESSAGE](_state, message) {
+    const { allConversations } = _state;
+    // A WhatsApp group's consolidated view (#1131) takes its share first.
+    if (routeGroupMessage(_state, message)) return;
     const { conversation_id: conversationId } = message;
     const [chat] = getSelectedChatConversation({
       allConversations,
@@ -281,6 +309,7 @@ export const mutations = {
     });
     if (!chat) return;
 
+    advanceLastMessageAt(chat, message.conversation?.last_message_at);
     const pendingMessageIndex = findPendingMessageIndex(chat, message);
     if (pendingMessageIndex !== -1) {
       // MESSAGE_UPDATED cables can arrive out of order when the user toggles a
@@ -305,7 +334,7 @@ export const mutations = {
       const last = chat.messages[chat.messages.length - 1];
       const isLate = isImported || last?.created_at > message.created_at;
       if (isLate) {
-        insertByTime(chat, message);
+        insertImported(chat, message);
       } else {
         chat.messages.push(message);
         chat.timestamp = message.created_at;
@@ -316,7 +345,11 @@ export const mutations = {
       // rows, so jumping the viewport to the bottom on every toggle would
       // yank the user away from whatever older message they reacted to.
       const isReaction = message.content_attributes?.is_reaction === true;
-      if (selectedChatId === conversationId && !isReaction && !isImported) {
+      if (
+        _state.selectedChatId === conversationId &&
+        !isReaction &&
+        !isImported
+      ) {
         emitter.emit(BUS_EVENTS.SCROLL_TO_MESSAGE);
       }
     }
@@ -353,12 +386,14 @@ export const mutations = {
   },
 
   [types.UPDATE_CONVERSATION](_state, conversation) {
+    refreshReplicaSnapshots(_state, conversation);
     const { allConversations } = _state;
     const index = allConversations.findIndex(c => c.id === conversation.id);
 
     if (index > -1) {
       const selectedConversation = allConversations[index];
 
+      advanceLastMessageAt(selectedConversation, conversation.last_message_at);
       // ignore out of order events
       if (isStaleConversation(conversation, selectedConversation)) return;
 
@@ -367,6 +402,7 @@ export const mutations = {
         event_metadata: eventMetadata,
         ...updates
       } = conversation;
+      advanceLastMessageAt(updates, selectedConversation.last_message_at);
       allConversations[index] = { ...selectedConversation, ...updates };
       // The reactions controller dispatches CONVERSATION_UPDATED solely to
       // refresh the chat list preview after a toggle (add/replace/remove); the

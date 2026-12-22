@@ -35,19 +35,30 @@ class Conversations::EventDataPresenter < SimpleDelegator
 
   # The contact's copy of `push_data`. See CONTACT_PUSH_KEYS before widening it.
   def contact_push_data
-    push_data.slice(*CONTACT_PUSH_KEYS)
+    self.class.contact_slice(push_data.slice(*CONTACT_PUSH_KEYS))
   end
 
   # Narrows an already-built agent payload instead of rebuilding it, so a
   # listener that broadcasts to both audiences pays for `push_data` once.
   def self.contact_slice(payload)
-    payload.slice(*CONTACT_PUSH_KEYS, *CONTACT_SAFE_EVENT_KEYS)
+    data = payload.slice(*CONTACT_PUSH_KEYS, *CONTACT_SAFE_EVENT_KEYS)
+    data[:messages] = data[:messages].map { |message| contact_message(message) } if data[:messages].present?
+    data
+  end
+
+  # A message is the contact's to see, sender included. The conversation it
+  # embeds names the assigned agent, which agents read (the dashboard's audio
+  # alerts) and the contact must not.
+  def self.contact_message(message)
+    return message if message[:conversation].blank?
+
+    message.merge(conversation: message[:conversation].except(:assignee_id))
   end
 
   def push_data # rubocop:disable Metrics/MethodLength
     {
       additional_attributes: additional_attributes,
-      can_reply: can_reply?,
+      **push_reply_state,
       channel: inbox.try(:channel_type),
       contact_inbox: contact_inbox,
       group_type: group_type,
@@ -60,26 +71,32 @@ class Conversations::EventDataPresenter < SimpleDelegator
       status: status,
       custom_attributes: custom_attributes,
       snoozed_until: snoozed_until,
-      unread_count: unread_incoming_messages.count,
+      unread_count: message_summary.unread_count,
       first_reply_created_at: first_reply_created_at,
       priority: priority,
       waiting_since: waiting_since.to_i,
       **push_timestamps,
-      **group_left_data,
+      **group_replica_data,
       **whatsapp_missing_data,
+      **group_reply_data,
       **redirect_origin_data
     }
   end
 
-  # Whether THIS thread's number has left the WhatsApp group. The group contact is
-  # account-scoped and can be in two inboxes of one account, so the answer belongs to the
-  # conversation rather than to the contact every thread shares. Absent, rather than
-  # false, on everything that is not a group: the question does not apply there, and the
-  # conversation partial leaves it out on the same terms.
-  def group_left_data
-    return {} unless group_type_group?
+  # Same field, on the same terms, as the conversation partial (Whatsapp::Groups::ReplyNotice).
+  def group_reply_data
+    return {} unless Whatsapp::Groups::ReplyNotice.carried_by?(self)
 
-    { group_left: contact_inbox&.group_left? }
+    { group_reply_reason: Whatsapp::Groups::ReplyNotice.reason_for(self) }
+  end
+
+  # A WhatsApp group's replica (Whatsapp::Groups::Replicas), with its unread rows, which the dashboard
+  # merges into the group's consolidated entry (Whatsapp::Groups::Consolidation). Absent on everything
+  # else, as in the conversation partial.
+  def group_replica_data
+    return {} unless group_type_group? && Whatsapp::Groups::Replicas.conversation?(self)
+
+    { group_replica: true, group_unread_keys: Whatsapp::Groups::Consolidation.unread_keys(__getobj__) }
   end
 
   # Same field, on the same terms, as the conversation partial: see the comment there.
@@ -93,7 +110,7 @@ class Conversations::EventDataPresenter < SimpleDelegator
   # per-account number, the same one `id` above carries) — never the primary key, which is a
   # different number for the same conversation and is what a consumer would silently mis-join on.
   #
-  # ALWAYS present, nil included, and that is the opposite of group_left right above. The two look
+  # ALWAYS present, nil included, and that is the opposite of the group fields above. The two look
   # alike and are not: a conversation does not stop being a group, but a pairing IS cleared — by a
   # re-entry whose token names no origin (see the widget controller). Omitting nil would make that
   # clear indistinguishable from "this conversation was never part of an episode", and a consumer
@@ -112,6 +129,16 @@ class Conversations::EventDataPresenter < SimpleDelegator
       account: account.webhook_data,
       messages: webhook_push_messages
     )
+  end
+
+  # The widget learns the conversation's id, inbox, read state and status, not the contact or the agents
+  def widget_data
+    {
+      id: display_id,
+      inbox_id: inbox_id,
+      contact_last_seen_at: contact_last_seen_at.to_i,
+      status: status
+    }
   end
 
   private
@@ -159,13 +186,21 @@ class Conversations::EventDataPresenter < SimpleDelegator
     [messages.where(account_id: account_id).chat.last&.webhook_push_event_data].compact
   end
 
+  def push_reply_state
+    {
+      anonymous_caller: contact_inbox&.anonymous_caller?,
+      can_reply: can_reply?
+    }
+  end
+
   def push_meta
     {
       sender: contact.push_event_data,
       assignee: assigned_entity&.push_event_data,
       assignee_type: assignee_type,
       team: team&.push_event_data,
-      hmac_verified: contact_inbox&.hmac_verified
+      hmac_verified: contact_inbox&.hmac_verified,
+      participant_ids: conversation_participants.pluck(:user_id)
     }
   end
 
@@ -174,6 +209,7 @@ class Conversations::EventDataPresenter < SimpleDelegator
       agent_last_seen_at: agent_last_seen_at.to_i,
       contact_last_seen_at: contact_last_seen_at.to_i,
       last_activity_at: last_activity_at.to_i,
+      last_message_at: last_message_at&.to_f,
       timestamp: last_activity_at.to_i,
       created_at: created_at.to_i,
       updated_at: updated_at&.floor(6).to_f

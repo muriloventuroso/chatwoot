@@ -38,9 +38,11 @@ class Article < ApplicationRecord
   include PgSearch::Model
   include LlmFormattable
   include ArticleSlugRedirectable
+  include ArticleRelatable
+  include ArticleTextSearchable
 
-  # The search tsvector is as large as the content itself and only text_search reads it, in SQL.
-  self.ignored_columns += ['search_vector']
+  include ArticleEventDispatcher
+  include ArticleVersionable
 
   has_many :associated_articles,
            class_name: :Article,
@@ -61,28 +63,31 @@ class Article < ApplicationRecord
   before_validation :ensure_account_id
   before_validation :ensure_article_slug
   before_validation :ensure_locale_in_article
+  before_validation :associate_with_root_article, if: :will_save_change_to_associated_article_id?
 
   # Slugs that collide with help center routes (e.g. /hc/:slug/:locale/search)
   RESERVED_SLUGS = %w[search articles categories].freeze
-  RELATED_ARTICLES_LIMIT = 4
   PREVIEW_TOKEN_EXPIRY = 1.hour
+  SLUG_RANDOM_BYTES = 4
 
-  validates :account_id, presence: true
-  validates :author_id, presence: true
+  validates :account_id, :author_id, presence: true
   validates :title, presence: true
   validates :content, presence: { if: :published? }, length: { maximum: 65_535 }
   validates :draft_content, length: { maximum: 65_535 }
   validates :slug, exclusion: { in: RESERVED_SLUGS }
   validates :slug, uniqueness: true, format: { with: /\A[a-zA-Z0-9_-]+\z/ }, if: :will_save_change_to_slug?
-  validate :unique_locale_in_translation_family,
-           if: -> { associated_article_id.present? && (new_record? || will_save_change_to_locale? || will_save_change_to_associated_article_id?) }
+  validate :noindex_must_be_boolean
+  validate :cannot_reassociate_with_translations, if: :will_save_change_to_associated_article_id?
+  validate :unique_locale_in_family
+  validates :category_id, same_portal: { association: :category }, if: :will_save_change_to_category_id?
 
   # ensuring that the position is always set correctly
   before_create :add_position_to_article
   after_save :category_id_changed_action, if: :saved_change_to_category_id?
 
-  enum status: { draft: 0, published: 1, archived: 2 }
+  enum :status, { draft: 0, published: 1, archived: 2 }
 
+  scope :in_translation_families, ->(root_ids) { where(id: root_ids).or(where(associated_article_id: root_ids)) }
   scope :search_by_category_slug, ->(category_slug) { where(categories: { slug: category_slug }) if category_slug.present? }
   scope :search_by_category_locale, ->(locale) { where(categories: { locale: locale }) if locale.present? }
   scope :search_by_locale, ->(locale) { where(locale: locale) if locale.present? }
@@ -91,26 +96,6 @@ class Article < ApplicationRecord
   scope :order_by_updated_at, -> { reorder(updated_at: :desc) }
   scope :order_by_position, -> { reorder(position: :asc) }
   scope :order_by_views, -> { reorder(views: :desc) }
-
-  # - search_vector is a stored generated column (GIN indexed, see AddSearchVectorToArticles) that already holds the
-  #   unaccented title/description/content weighted A/B/C, so `against` only names the source columns.
-  #   Changing the weights or columns means changing that column. See: https://github.com/Casecommons/pg_search#weighting
-  # - the normalization is for ensuring the long articles that mention the search term too many times are not ranked higher.
-  #   it divides rank by log(document_length) to prevent longer articles from ranking higher just due to sizeSee: https://github.com/Casecommons/pg_search#normalization
-  # - ignoring accents unaccents the query so "configuracao" matches "configuração", like the column does
-  pg_search_scope(
-    :text_search,
-    against: %i[title description content],
-    using: {
-      tsearch: {
-        prefix: true,
-        normalization: 2,
-        tsvector_column: 'search_vector'
-      }
-    },
-    ignoring: :accents,
-    ranked_by: ':tsearch'
-  )
 
   def self.search(params)
     records = left_outer_joins(
@@ -123,44 +108,20 @@ class Article < ApplicationRecord
     records
   end
 
-  def associate_root_article(associated_article_id)
-    article = portal.articles.find(associated_article_id) if associated_article_id.present?
-
-    return if article.nil?
-
-    root_article_id = self.class.find_root_article_id(article)
-
-    update!(associated_article_id: root_article_id) if root_article_id.present?
+  def root_id
+    associated_article_id || id
   end
 
-  # Make sure we always associate the parent's associated id to avoid the deeper associations od articles.
-  def self.find_root_article_id(article)
-    article.associated_article_id || article.id
+  def noindex?
+    meta['noindex'] == true
   end
 
   def translation_family
-    root_id = associated_article_id || id
-    articles = portal.articles
-
-    articles.where(id: root_id).or(articles.where(associated_article_id: root_id))
+    portal.articles.in_translation_families(root_id)
   end
 
   def public_locale
     category.present? ? category.locale : locale
-  end
-
-  # Published articles in the same locale, the ones sharing the most tags (case-insensitive) first,
-  # with articles from the same category filling the remaining slots.
-  def related_articles
-    shared_tags = self.class.sanitize_sql_array(
-      ["(SELECT count(*) FROM jsonb_array_elements_text(articles.meta -> 'tags') AS tag WHERE lower(tag) IN (?))",
-       Array(meta['tags']).map(&:downcase)]
-    )
-    candidates = portal.articles.published.where(locale: locale).where.not(id: id)
-    related = candidates.where("#{shared_tags} > 0")
-    related = related.or(candidates.where(category_id: category_id)) if category_id
-
-    related.includes(:category).reorder(Arel.sql("#{shared_tags} DESC"), :position).limit(RELATED_ARTICLES_LIMIT)
   end
 
   def preview_token
@@ -215,16 +176,30 @@ class Article < ApplicationRecord
 
   private
 
-  # A translation family holds one article per locale, so the public locale
-  # switcher never has to pick between two translations in the same language.
-  def unique_locale_in_translation_family
-    return if root_article.blank?
+  def associate_with_root_article
+    return if associated_article_id.blank?
 
-    root_id = self.class.find_root_article_id(root_article)
-    family = self.class.where(id: root_id).or(self.class.where(associated_article_id: root_id))
-    return unless family.where(locale: locale).where.not(id: id).exists?
+    linked_article = portal.articles.find(associated_article_id)
+    root_article_id = linked_article.root_id
+    self.associated_article_id = root_article_id == id ? nil : root_article_id
+  end
 
-    errors.add(:locale, 'already has a translation for this article')
+  def cannot_reassociate_with_translations
+    return if associated_article_id.blank?
+
+    errors.add(:associated_article_id, :invalid) if associated_articles.exists?
+  end
+
+  def unique_locale_in_family
+    return if new_record? && associated_article_id.blank?
+
+    errors.add(:locale, :taken) if translation_family.where(locale: locale).where.not(id: id).exists?
+  end
+
+  def noindex_must_be_boolean
+    return if [nil, true, false].include?(meta['noindex'])
+
+    errors.add(:meta, I18n.t('errors.articles.meta.noindex_not_boolean'))
   end
 
   def category_id_changed_action
@@ -274,7 +249,13 @@ class Article < ApplicationRecord
   end
 
   def ensure_article_slug
-    self.slug ||= "#{Time.now.utc.to_i}-#{title.underscore.parameterize(separator: '-')}" if title.present?
+    return if slug.present? || title.blank?
+
+    timestamp = Time.current.to_i.to_s
+    random_suffix = SecureRandom.hex(SLUG_RANDOM_BYTES)
+    max_title_length = MAX_STRING_COLUMN_LENGTH - timestamp.length - random_suffix.length - 2
+    parameterized_title = title.underscore.parameterize(separator: '-').first(max_title_length)
+    self.slug = "#{timestamp}-#{parameterized_title}-#{random_suffix}"
   end
 end
 Article.include_mod_with('Concerns::Article')

@@ -1,4 +1,5 @@
 <script>
+import { groupAssignableKey } from 'dashboard/store/modules/inboxAssignableAgents';
 import { mapGetters } from 'vuex';
 import { useAdmin } from 'dashboard/composables/useAdmin';
 import { useAlert } from 'dashboard/composables';
@@ -14,7 +15,7 @@ import wootConstants from 'dashboard/constants/globals';
 import AgentLoadingPlaceholder from './agentLoadingPlaceholder.vue';
 import NextInput from 'dashboard/components-next/input/Input.vue';
 import Icon from 'dashboard/components-next/icon/Icon.vue';
-import { openCommandBar } from 'dashboard/modules/command-bar/openCommandBar';
+import { useCommandBar } from '@chatwoot/jumpbar';
 import { SNOOZE_CONVERSATION_PAGE } from 'dashboard/modules/command-bar/commands';
 
 const MENU = {
@@ -60,6 +61,11 @@ export default {
     inboxId: {
       type: Number,
       default: null,
+    },
+    // A WhatsApp group's conversation, assigned to the agents of the inboxes it is seen through.
+    isGroup: {
+      type: Boolean,
+      default: false,
     },
     priority: {
       type: String,
@@ -210,7 +216,7 @@ export default {
     filteredAgentOnAvailability() {
       const agents = this.$store.getters[
         'inboxAssignableAgents/getAssignableAgents'
-      ](this.inboxId);
+      ](this.assignableKey);
       const agentsByUpdatedPresence = getAgentsByUpdatedPresence(
         agents,
         this.currentUser,
@@ -234,6 +240,9 @@ export default {
         ...this.filteredAgentOnAvailability,
       ];
     },
+    assignableKey() {
+      return this.isGroup ? groupAssignableKey(this.chatId) : this.inboxId;
+    },
     showSnooze() {
       // Don't show snooze if the conversation is already snoozed/resolved/pending
       return this.status === wootConstants.STATUS_TYPE.OPEN;
@@ -248,7 +257,14 @@ export default {
     },
   },
   mounted() {
-    this.$store.dispatch('inboxAssignableAgents/fetch', [this.inboxId]);
+    if (this.isGroup) {
+      this.$store.dispatch('inboxAssignableAgents/fetch', {
+        inboxIds: [],
+        conversationId: this.chatId,
+      });
+    } else {
+      this.$store.dispatch('inboxAssignableAgents/fetch', [this.inboxId]);
+    }
   },
   methods: {
     isAllowed(keys) {
@@ -260,7 +276,7 @@ export default {
     },
     async snoozeConversation() {
       await this.$store.dispatch('setContextMenuChatId', this.chatId);
-      openCommandBar({ page: SNOOZE_CONVERSATION_PAGE });
+      useCommandBar().open({ page: SNOOZE_CONVERSATION_PAGE });
     },
     assignPriority(priority) {
       this.$emit('assignPriority', priority);

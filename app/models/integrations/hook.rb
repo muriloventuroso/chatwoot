@@ -17,6 +17,7 @@
 class Integrations::Hook < ApplicationRecord
   include JsonColumnMerge
   include Reauthorizable
+  include LlmHook
 
   attr_readonly :app_id, :account_id, :inbox_id, :hook_type
   before_validation :ensure_hook_type, on: :create
@@ -25,8 +26,10 @@ class Integrations::Hook < ApplicationRecord
 
   # TODO: Remove guard once encryption keys become mandatory (target 3-4 releases out).
   encrypts :access_token, deterministic: true if Chatwoot.encryption_configured?
+  encrypts :shopify_refresh_token
 
   validates :account_id, presence: true
+  validate :inbox_must_belong_to_account
   validates :app_id, presence: true
   validates :access_token, length: { maximum: ->(hook) { hook.app_id == 'stripe' ? MAX_TEXT_COLUMN_LENGTH : MAX_STRING_COLUMN_LENGTH } }
   validates :inbox_id, presence: true, if: -> { hook_type == 'inbox' }
@@ -36,43 +39,39 @@ class Integrations::Hook < ApplicationRecord
             if: :shopify?
   validate :validate_settings_json_schema
   validate :ensure_feature_enabled
+  validate :ensure_exclusive_bot_provider, if: -> { dialogflow? && enabled? }
   validate :validate_openai_api_key, if: :validate_openai_api_key?
-  validate :validate_claude_api_key, if: :validate_claude_api_key?
   validate :validate_cloudflare_realtimekit_credentials, if: :validate_cloudflare_realtimekit_credentials?
-  validate :validate_google_translate_credentials, on: :create, if: :google_translate?
+  validate :validate_google_translate_credentials, if: -> { google_translate? && settings_changed_or_enabling? }
+  validate :validate_dialogflow_configuration, if: -> { dialogflow? && settings_changed_or_enabling? }
+  validates_with LeadsquaredEndpointValidator, if: -> { app_id == 'leadsquared' }
   validates :app_id, uniqueness: { scope: [:account_id], unless: -> { app.present? && app.params[:allow_multiple_hooks].present? } }
 
   # TODO: This seems to be only used for slack at the moment
   # We can add a validator when storing the integration settings and toggle this in future
-  enum status: { disabled: 0, enabled: 1 }
+  enum :status, { disabled: 0, enabled: 1 }
 
   belongs_to :account
   belongs_to :inbox, optional: true
   has_secure_token :access_token
 
-  enum hook_type: { account: 0, inbox: 1 }
+  enum :hook_type, { account: 0, inbox: 1 }
+
+  def inbox_belongs_to_account?
+    inbox.present? && inbox.account_id == account_id
+  end
+
+  def shopify_custom_app
+    account.shopify_custom_app if app_id == 'shopify' && settings['custom_app_id'].present?
+  end
+
+  scope :with_shopify_custom_app_id, lambda { |custom_app_id|
+    custom_app_id_field = Arel::Nodes::InfixOperation.new('->>', arel_table[:settings], Arel::Nodes.build_quoted('custom_app_id'))
+    where(custom_app_id_field.eq(custom_app_id&.to_s))
+  }
 
   scope :account_hooks, -> { where(hook_type: 'account') }
   scope :inbox_hooks, -> { where(hook_type: 'inbox') }
-
-  # The account-level LLM hook used by the AI features (summary, reply suggestions,
-  # article tags). Claude takes precedence when both integrations are connected.
-  def self.preferred_llm_hook(account)
-    hooks = account.hooks.enabled
-    hooks.find_by(app_id: 'claude') || hooks.find_by(app_id: 'openai')
-  end
-
-  # The credential the Captain editor tasks run with when this hook is the
-  # account's LLM hook: its key, which provider it belongs to and, for Claude,
-  # the model chosen in the integration settings.
-  def llm_credential
-    key = settings&.dig('api_key').presence
-    return unless key
-
-    credential = { api_key: key, source: :hook, provider: claude? ? 'anthropic' : 'openai' }
-    credential[:model] = Integrations::Claude::ChatService.selected_model(settings) if claude?
-    credential
-  end
 
   def app
     @app ||= Integrations::App.find(id: app_id)
@@ -94,10 +93,6 @@ class Integrations::Hook < ApplicationRecord
 
   def openai?
     app_id == 'openai'
-  end
-
-  def claude?
-    app_id == 'claude'
   end
 
   def dyte?
@@ -137,6 +132,22 @@ class Integrations::Hook < ApplicationRecord
 
   private
 
+  def inbox_must_belong_to_account
+    # Existing invalid links must remain disableable; their inbox and account are readonly.
+    return if persisted? && disabled?
+    return if inbox_id.blank? && inbox.blank?
+    return if inbox_belongs_to_account?
+
+    errors.add(:inbox_id, 'must belong to the same account as the hook')
+  end
+
+  def ensure_exclusive_bot_provider
+    return unless inbox_belongs_to_account?
+
+    provider = inbox.conflicting_bot_provider(:dialogflow)
+    errors.add(:base, I18n.t('errors.inboxes.bot_provider_conflict', current_provider: provider, requested_provider: 'Dialogflow')) if provider
+  end
+
   def ensure_feature_enabled
     return if shopify? && disabled?
 
@@ -160,14 +171,8 @@ class Integrations::Hook < ApplicationRecord
     errors.add(:settings, ': Invalid settings data') unless JSONSchemer.schema(app.params[:settings_json_schema]).valid?(settings)
   end
 
-  # TODO: When adding credential validation for other integrations (dialogflow, dyte, etc.),
-  # extract this into an app-level config flag in apps.yml instead of hardcoding app_id checks.
   def validate_openai_api_key?
     openai? && enabled? && (new_record? || api_key_changed? || will_save_change_to_status?)
-  end
-
-  def validate_claude_api_key?
-    claude? && enabled? && (new_record? || api_key_changed? || will_save_change_to_status?)
   end
 
   def validate_cloudflare_realtimekit_credentials?
@@ -200,12 +205,6 @@ class Integrations::Hook < ApplicationRecord
     errors.add(:base, I18n.t('errors.openai.invalid_api_key'))
   end
 
-  def validate_claude_api_key
-    return if Integrations::Claude::KeyValidator.valid?(settings_api_key(settings))
-
-    errors.add(:base, I18n.t('errors.claude.invalid_api_key'))
-  end
-
   def validate_cloudflare_realtimekit_credentials
     result = Integrations::Cloudflare::RealtimeKitCredentialsValidator.validate(*settings_cloudflare_realtimekit_credentials(settings))
     return if result.success?
@@ -217,6 +216,16 @@ class Integrations::Hook < ApplicationRecord
     return if Integrations::GoogleTranslate::CredentialsValidator.valid?(self)
 
     errors.add(:base, I18n.t('errors.google_translate.invalid_credentials'))
+  end
+
+  def settings_changed_or_enabling?
+    new_record? || will_save_change_to_settings? || will_save_change_to_status?(to: 'enabled')
+  end
+
+  def validate_dialogflow_configuration
+    configuration = Integrations::Dialogflow::Configuration.new(settings)
+    errors.add(:base, I18n.t('errors.dialogflow.invalid_credentials')) unless configuration.valid_credentials?
+    errors.add(:base, I18n.t('errors.dialogflow.invalid_region')) unless configuration.valid_region?
   end
 
   def settings_api_key(value)
@@ -248,3 +257,4 @@ class Integrations::Hook < ApplicationRecord
     %w[leadsquared].include?(app_id)
   end
 end
+Integrations::Hook.include_mod_with('Concerns::IntegrationsHook')

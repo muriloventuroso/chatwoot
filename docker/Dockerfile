@@ -1,5 +1,5 @@
 # pre-build stage
-FROM node:24-alpine as node
+FROM node:24.22.1-alpine as node
 # The WhatsApp connector Sidekiq runs unless WHATSAPP_CONNECTOR_ENABLED=false (see
 # docker/entrypoints/helpers/whatsapp_connector.rb). Pinned to the muriloventuroso fork:
 # upstream 1.3.0 plus the Pix key or charge of a payment card, which upstream drops.
@@ -7,16 +7,42 @@ FROM ghcr.io/muriloventuroso/whatsapp-connector:1.3.0-murilo.1 AS whatsapp-conne
 # The official enterprise/ for VERSION_CW, and the hash of its tree. The image never ships
 # that tree: the hash is what docker/entrypoints/helpers/enterprise.sh checks the copy it
 # downloads at boot against, and the tree itself only feeds the asset build below.
-FROM ruby:3.4.4-alpine3.21 AS enterprise-lock
+FROM ruby:3.4.13-alpine3.23 AS enterprise-lock
 RUN apk add --no-cache curl
 WORKDIR /lock
 COPY VERSION_CW ./
 COPY docker/entrypoints/helpers/enterprise.sh docker/entrypoints/helpers/
 RUN docker/entrypoints/helpers/enterprise.sh lock /lock/out
 
-FROM ruby:3.4.4-alpine3.21 AS pre-builder
+# npm and corepack are only needed to build assets and to install pnpm in
+# non-production images; production only runs the node binary
+FROM node AS node-modules
+ARG RAILS_ENV=production
+RUN if [ "$RAILS_ENV" = "production" ]; then \
+  rm -rf /usr/local/lib/node_modules/* \
+  && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack; \
+  fi
 
-ARG NODE_VERSION="24.13.0"
+FROM ruby:3.4.13-alpine3.23 AS libvips
+ARG LIBVIPS_VERSION=8.18.7
+ARG LIBVIPS_SHA256=5baaead3b0bb20ffdb9e9ff09aa9fda08620923df77b63b436654cb5e0b3bf94
+RUN apk add --no-cache build-base meson pkgconf curl xz \
+  glib-dev expat-dev libjpeg-turbo-dev libspng-dev libwebp-dev tiff-dev cgif-dev \
+  libexif-dev lcms2-dev libimagequant-dev highway-dev \
+  && curl -fsSL "https://github.com/libvips/libvips/releases/download/v${LIBVIPS_VERSION}/vips-${LIBVIPS_VERSION}.tar.xz" -o /tmp/vips.tar.xz \
+  && echo "${LIBVIPS_SHA256}  /tmp/vips.tar.xz" | sha256sum -c - \
+  && tar -xf /tmp/vips.tar.xz -C /tmp \
+  && meson setup /tmp/vips-build "/tmp/vips-${LIBVIPS_VERSION}" --prefix=/usr/local --libdir=lib \
+    --buildtype=release -Db_ndebug=true -Dauto_features=disabled -Dintrospection=disabled -Dcplusplus=false -Dmodules=disabled \
+    -Dzlib=enabled -Djpeg=enabled -Dspng=enabled -Dwebp=enabled -Dtiff=enabled -Dcgif=enabled -Dexif=enabled \
+    -Dlcms=enabled -Dimagequant=enabled -Dhighway=enabled \
+  && meson compile -C /tmp/vips-build \
+  && DESTDIR=/libvips meson install --strip -C /tmp/vips-build \
+  && rm -rf /libvips/usr/local/include /libvips/usr/local/share /libvips/usr/local/lib/pkgconfig
+
+FROM ruby:3.4.13-alpine3.23 AS pre-builder
+
+ARG NODE_VERSION="24.22.1"
 ARG PNPM_VERSION="10.2.0"
 ENV NODE_VERSION=${NODE_VERSION}
 ENV PNPM_VERSION=${PNPM_VERSION}
@@ -76,7 +102,9 @@ COPY Gemfile Gemfile.lock ./
 # https://github.com/googleapis/google-cloud-ruby/issues/13306
 # adding xz as nokogiri was failing to build libxml
 # https://github.com/chatwoot/chatwoot/issues/4045
-RUN apk update && apk add --no-cache build-base musl ruby-full ruby-dev gcc make musl-dev openssl openssl-dev g++ linux-headers xz vips
+COPY --from=libvips /libvips/usr/local/ /usr/local/
+RUN apk update && apk add --no-cache build-base musl ruby-full ruby-dev gcc make musl-dev openssl openssl-dev g++ linux-headers xz \
+  glib expat libjpeg-turbo libspng libwebp libwebpmux libwebpdemux tiff cgif libexif lcms2 libimagequant libhwy
 RUN bundle config set --local force_ruby_platform true
 
 # Do not install development or test gems in production
@@ -115,8 +143,8 @@ RUN mkdir -p /app/log
 
 # generate production assets if production environment
 RUN if [ "$RAILS_ENV" = "production" ]; then \
-  SECRET_KEY_BASE=precompile_placeholder RAILS_LOG_TO_STDOUT=enabled bundle exec rake assets:precompile \
-  && rm -rf spec node_modules tmp/cache enterprise \
+  SECRET_KEY_BASE_DUMMY=1 RAILS_LOG_TO_STDOUT=enabled bundle exec rake assets:precompile \
+  && rm -rf spec tests node_modules tmp/cache tmp/local_secret.txt enterprise \
   && ln -s tmp/cw-enterprise enterprise; \
   fi
 
@@ -130,9 +158,9 @@ RUN rm -rf /gems/ruby/3.4.0/cache/*.gem \
   && rm .gitignore
 
 # final build stage
-FROM ruby:3.4.4-alpine3.21
+FROM ruby:3.4.13-alpine3.23
 
-ARG NODE_VERSION="24.13.0"
+ARG NODE_VERSION="24.22.1"
 ARG PNPM_VERSION="10.2.0"
 ENV NODE_VERSION=${NODE_VERSION}
 ENV PNPM_VERSION=${PNPM_VERSION}
@@ -154,14 +182,17 @@ ARG RAILS_ENV=production
 ENV RAILS_ENV ${RAILS_ENV}
 ENV BUNDLE_PATH="/gems"
 
-RUN apk update && apk add --no-cache \
+COPY --from=libvips /libvips/usr/local/ /usr/local/
+
+# apk upgrade picks up Alpine security fixes released after the base image
+RUN apk update && apk upgrade --no-cache && apk add --no-cache \
   build-base \
   openssl \
   tzdata \
   postgresql-client \
   imagemagick \
   git \
-  vips \
+  glib expat libjpeg-turbo libspng libwebp libwebpmux libwebpdemux tiff cgif libexif lcms2 libimagequant libhwy \
   ffmpeg \
   curl \
   && gem install bundler -v "$BUNDLER_VERSION"
@@ -170,7 +201,7 @@ RUN apk update && apk add --no-cache \
 ENV VIPS_BLOCK_UNTRUSTED=1
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/
-COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=node-modules /usr/local/lib/node_modules /usr/local/lib/node_modules
 
 RUN if [ "$RAILS_ENV" != "production" ]; then \
   ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \

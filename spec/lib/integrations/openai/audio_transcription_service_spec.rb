@@ -27,7 +27,9 @@ RSpec.describe Integrations::Openai::AudioTranscriptionService do
 
       expect(attachment.reload.meta['transcribed_text']).to eq('Olá, tudo bem?')
       expect(OpenAI::Client).to have_received(:new).with(hash_including(access_token: 'account-key'))
-      expect(message).to have_received(:send_update_event)
+      # Enterprise broadcasts the same update from its own Attachment concern since 4.21, and it
+      # does not run on CE: the service's own call is what every install depends on.
+      expect(message).to have_received(:send_update_event).at_least(:once)
     end
 
     it 'sends a .ogg file name for an .oga voice note' do

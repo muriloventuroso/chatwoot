@@ -14,6 +14,7 @@
 #  group_type                 :integer          default("individual"), not null
 #  identifier                 :string
 #  last_activity_at           :datetime         not null
+#  last_message_at            :datetime
 #  priority                   :integer
 #  snoozed_until              :datetime
 #  status                     :integer          default("open"), not null
@@ -41,6 +42,8 @@
 #  index_conversations_on_account_id_and_display_id     (account_id,display_id) UNIQUE
 #  index_conversations_on_account_id_and_group_type     (account_id,group_type)
 #  index_conversations_on_account_id_status_created_at  (account_id,status,created_at)
+#  index_conversations_on_account_newest_message       (account_id,last_message_at DESC NULLS LAST,display_id DESC)
+#  index_conversations_on_account_oldest_message       (account_id,last_message_at,display_id)
 #  index_conversations_on_assignee_id_and_account_id    (assignee_id,account_id)
 #  index_conversations_on_campaign_id                   (campaign_id)
 #  index_conversations_on_contact_id                    (contact_id)
@@ -52,31 +55,33 @@
 #  index_conversations_on_inbox_id                      (inbox_id)
 #  index_conversations_on_inbox_id_and_group_type       (inbox_id,group_type)
 #  index_conversations_on_priority                      (priority)
+#  index_conversations_on_sla_policy_id                 (sla_policy_id) WHERE (sla_policy_id IS NOT NULL)
 #  index_conversations_on_status_and_account_id         (status,account_id)
 #  index_conversations_on_status_and_priority           (status,priority)
 #  index_conversations_on_team_id                       (team_id)
 #  index_conversations_on_uuid                          (uuid) UNIQUE
 #  index_conversations_on_waiting_since                 (waiting_since)
 #
-# Foreign Keys
-#
-#
 
 class Conversation < ApplicationRecord
   include JsonColumnMerge
+  include ConversationGroupReplica
   include Labelable
   include LlmFormattable
   include ReopenTeamAssigneeHandler
   include ReopenAgentBotHandler
+  include ConversationMessageActivity
   include AssignmentHandler
   include AutoAssignmentHandler
   include ActivityMessageHandler
+  include CustomAttributeActivityMessageHandler
   include UrlHelper
   include SortHandler
   include PushDataHelper
   include ConversationMuteHelpers
 
-  CONVERSATION_UPDATED_ADDITIONAL_ATTRIBUTE_KEYS = %w[conversation_language].freeze
+  UNREAD_INCOMING_MESSAGES_LIMIT = 10
+  CONVERSATION_UPDATED_ADDITIONAL_ATTRIBUTE_KEYS = %w[conversation_language auto_translate_disabled].freeze
   FILTERED_UNREAD_COUNT_ADDITIONAL_ATTRIBUTE_KEYS = %w[browser_language conversation_language mail_subject referer].freeze
   FILTERED_UNREAD_COUNT_UPDATE_KEYS = %w[
     cached_label_list campaign_id custom_attributes first_reply_created_at label_list last_activity_at priority snoozed_until waiting_since
@@ -88,15 +93,15 @@ class Conversation < ApplicationRecord
   validates :inbox_id, presence: true
   validates :contact_id, presence: true
   before_validation :validate_additional_attributes
-  before_validation :reset_agent_bot_when_assignee_present
+  before_validation :clear_invalid_ai_assignee
   validates :additional_attributes, jsonb_attributes_length: true
   validates :custom_attributes, jsonb_attributes_length: true
   validates :uuid, uniqueness: true
   validate :validate_referer_url
 
-  enum status: { open: 0, resolved: 1, pending: 2, snoozed: 3 }
-  enum priority: { low: 0, medium: 1, high: 2, urgent: 3 }
-  enum group_type: { individual: 0, group: 1 }, _prefix: true
+  enum :status, { open: 0, resolved: 1, pending: 2, snoozed: 3 }
+  enum :priority, { low: 0, medium: 1, high: 2, urgent: 3 }
+  enum :group_type, { individual: 0, group: 1 }, prefix: true
 
   scope :unassigned, -> { where(assignee_id: nil, assignee_agent_bot_id: nil) }
   scope :assigned, -> { where.not(assignee_id: nil).or(where.not(assignee_agent_bot_id: nil)) }
@@ -175,6 +180,9 @@ class Conversation < ApplicationRecord
   delegate :auto_resolve_after, to: :account
 
   def can_reply?
+    group_reply = Whatsapp::Groups::SendAs.reply_open(self)
+    return group_reply unless group_reply.nil?
+
     Conversations::MessageWindowService.new(self).can_reply?
   end
 
@@ -274,7 +282,14 @@ class Conversation < ApplicationRecord
   end
 
   def unread_incoming_messages
-    unread_messages.where(account_id: account_id).incoming.last(10)
+    unread_messages.where(account_id: account_id).incoming.last(UNREAD_INCOMING_MESSAGES_LIMIT)
+  end
+
+  # Conversation lists load this for the whole page through Conversations::MessageSummaryLoader
+  attr_writer :message_summary
+
+  def message_summary
+    @message_summary || Conversations::MessageSummary.new(self)
   end
 
   def cached_label_list_array
@@ -387,10 +402,8 @@ class Conversation < ApplicationRecord
     self.additional_attributes = {} unless additional_attributes.is_a?(Hash)
   end
 
-  def reset_agent_bot_when_assignee_present
-    return if assignee_id.blank?
-
-    self.ai_assignee = nil
+  def clear_invalid_ai_assignee
+    self.ai_assignee = nil if assignee_id.present? || (status_changed? && open?)
   end
 
   def determine_conversation_status
@@ -405,10 +418,15 @@ class Conversation < ApplicationRecord
     set_active_bot_conversation if campaign.sender_id.nil? && inbox.active_bot?
   end
 
+  # A conversation created with a person as its assignee (an agent starting it from the dashboard or the API) is
+  # that person's from the start: it stays open, the status a person works in, instead of pending, the bot's queue.
+  # Pending with a person assigned would be a state no one answers, since the bot does not reply over a person.
   def set_active_bot_conversation
+    return if assignee_id.present?
+
     # TODO: make this an inbox config instead of assuming bot conversations should start as pending
     self.status = :pending
-    return unless inbox.agent_bot_inbox&.active? && assignee_id.blank?
+    return unless inbox.agent_bot_inbox&.active?
 
     self.ai_assignee = inbox.agent_bot
   end

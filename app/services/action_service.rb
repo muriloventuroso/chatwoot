@@ -51,9 +51,7 @@ class ActionService
     @agent = @account.users.find_by(id: agent_ids)
     return unless @agent.present? && @agent.confirmed?
 
-    # Locks the row so a concurrent writer (e.g. AutoAssignment::AssignmentService) can't
-    # interleave with a stale in-memory assignee_id and produce a spurious duplicate activity message.
-    @conversation.with_lock { @conversation.update!(assignee_id: @agent.id) }
+    Conversations::AssignmentService.new(conversation: @conversation, assignee_id: @agent.id).perform
   end
 
   def remove_label(labels)
@@ -108,8 +106,10 @@ class ActionService
     end
   end
 
+  # Nothing is scheduled in a WhatsApp group's conversation the upgrade still keeps in the system
+  # inbox, which has no number to send it through (Message#group_staging_send?).
   def create_scheduled_message(action_params)
-    return if conversation_a_tweet?
+    return if conversation_a_tweet? || Whatsapp::Groups::SystemInbox.system?(@conversation.inbox)
 
     params = action_params.first&.with_indifferent_access || {}
     delay_minutes = params[:delay_minutes].to_i.clamp(1, AutomationRule::MAX_SCHEDULED_MESSAGE_DELAY_MINUTES)

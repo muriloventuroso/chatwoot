@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useLocale } from 'shared/composables/useLocale';
+import { dateTimeFormat } from 'shared/helpers/localizedDate';
 import { findNextAvailableSlotDetails } from 'widget/helpers/availabilityHelpers';
 
 const props = defineProps({
@@ -112,7 +113,7 @@ const formattedOpeningTime = computed(() => {
   if (!nextSlot.value) return '';
   const { openHour, openMinutes } = nextSlot.value.config;
   // Each language's own clock: "14:00" in pt-BR and es, "02:00 PM" in en.
-  return new Intl.DateTimeFormat(resolvedLocale.value, {
+  return dateTimeFormat(resolvedLocale.value, {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(2000, 0, 1, openHour || 0, openMinutes || 0));

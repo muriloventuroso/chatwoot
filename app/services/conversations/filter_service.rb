@@ -24,12 +24,12 @@ class Conversations::FilterService < FilterService
   end
 
   def base_relation
-    # :messages is deliberately not preloaded: the list payload fetches messages through
-    # scoped queries (last message, last_non_activity_message), which bypass the preload.
+    # :messages is not preloaded. Conversations::MessageSummaryLoader loads the messages the list payload shows.
     conversations = @account.conversations.includes(
       :taggings, { assignee: { avatar_attachment: [:blob] } }, { contact: { avatar_attachment: [:blob] } }, :team,
       :contact_inbox
     ).preload(
+      :conversation_participants,
       inbox: :channel,
       ai_assignee: { avatar_attachment: [:blob] }
     )
@@ -66,7 +66,7 @@ class Conversations::FilterService < FilterService
     # `pinned_first_for` orders too, and every sort_on_* uses `order` rather than
     # `reorder`, so pinned conversations keep leading the list in every order. That is the
     # existing behaviour of the ordinary list and it stays true here.
-    Conversations::SortService.apply(@conversations.pinned_first_for(@user), @params[:sort_by]).page(current_page).per(per_page)
+    Conversations::SortService.apply(@conversations.pinned_first_for(@user), @params[:sort_by], account: @account).page(current_page).per(per_page)
   end
 
   def per_page
@@ -87,3 +87,5 @@ class Conversations::FilterService < FilterService
     payload.any? { |query_hash| query_hash[:attribute_key] == 'labels' && query_hash[:filter_operator] == 'equal_to' }
   end
 end
+
+Conversations::FilterService.prepend(Conversations::FilterService::GroupConsolidation)

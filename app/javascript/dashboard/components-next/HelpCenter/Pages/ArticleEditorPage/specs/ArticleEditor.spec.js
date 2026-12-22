@@ -1,130 +1,150 @@
 import { mount } from '@vue/test-utils';
+import { ref } from 'vue';
+import { useAlert } from 'dashboard/composables';
 import ArticleEditor from '../ArticleEditor.vue';
 
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn() }));
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }));
 vi.mock('dashboard/composables', () => ({ useAlert: vi.fn() }));
 
-let uploading = false;
-const openDialog = vi.fn();
+const articleUiFlags = ref(() => ({ isUpdating: false }));
+vi.mock('dashboard/composables/store.js', () => ({
+  useMapGetter: () => articleUiFlags,
+  useStore: () => ({ dispatch: vi.fn() }),
+}));
+
+const hasPendingUploads = vi.fn(() => false);
+const closeHistoryPanel = vi.fn();
+
+const stubs = {
+  HelpCenterLayout: {
+    template:
+      '<div><slot name="header-actions" /><slot name="content" /></div>',
+  },
+  ArticleEditorHeader: true,
+  AddTranslationDialog: true,
+  ArticleDiffPanel: true,
+  ArticleEditorControls: true,
+  TextArea: {
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    template: '<textarea />',
+  },
+  ArticleVersionHistoryPanel: {
+    name: 'ArticleVersionHistoryPanel',
+    emits: ['restore'],
+    setup(_, { expose }) {
+      expose({ close: closeHistoryPanel });
+    },
+    template: '<div />',
+  },
+  FullEditor: {
+    name: 'FullEditor',
+    props: ['modelValue', 'uploadsBlockedMessage'],
+    emits: ['update:modelValue'],
+    setup(_, { expose }) {
+      expose({ hasPendingUploads });
+    },
+    template: '<div />',
+  },
+};
 
 const article = {
   id: 1,
-  locale: 'en',
-  title: 'Hello',
-  content: '',
-  associatedArticles: [{ id: 2, locale: 'pt_BR' }],
+  status: 'published',
+  title: 'Refund policy',
+  content: '30 days',
 };
 
-const mountEditor = props =>
-  mount(ArticleEditor, {
-    props: { article, ...props },
-    global: {
-      stubs: {
-        HelpCenterLayout: {
-          template:
-            '<div><slot name="header-actions" /><slot name="content" /></div>',
-        },
-        ArticleEditorHeader: true,
-        ArticleEditorControls: true,
-        ArticleDiffPanel: true,
-        AddTranslationDialog: {
-          template: '<div />',
-          setup: () => ({ dialogRef: { open: openDialog } }),
-        },
-        FullEditor: {
-          template: '<div />',
-          methods: { hasPendingUploads: () => uploading },
-        },
-        TextArea: true,
-        Button: {
-          props: ['label'],
-          emits: ['click'],
-          template: '<button @click="$emit(\'click\')">{{ label }}</button>',
-        },
-        DropdownMenu: {
-          props: ['menuItems'],
-          emits: ['action'],
-          template:
-            '<ul><li v-for="item in menuItems" :key="item.value" @click="$emit(\'action\', item)">{{ item.label }}</li></ul>',
-        },
-      },
-    },
-  });
+const mountEditor = (props = {}) =>
+  mount(ArticleEditor, { props: { article, ...props }, global: { stubs } });
 
-describe('ArticleEditor language switch', () => {
+const restore = wrapper =>
+  wrapper
+    .findComponent({ name: 'ArticleVersionHistoryPanel' })
+    .vm.$emit('restore', 7);
+
+describe('ArticleEditor version restore', () => {
   beforeEach(() => {
-    uploading = false;
-    openDialog.mockClear();
+    vi.useFakeTimers();
+    hasPendingUploads.mockReturnValue(false);
+    articleUiFlags.value = () => ({ isUpdating: false });
+    closeHistoryPanel.mockClear();
+    useAlert.mockClear();
   });
 
-  it('lists the article and its translations and emits the chosen one', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('restores the version when nothing is saving or uploading', () => {
     const wrapper = mountEditor();
-    await wrapper.find('button').trigger('click');
 
-    const items = wrapper.findAll('li');
-    expect(items.map(item => item.text())).toEqual([
-      'English (en)',
-      'Portuguese (Brazil) (pt_BR)',
-    ]);
+    restore(wrapper);
 
-    await items[1].trigger('click');
-    expect(wrapper.emitted('switchTranslation')).toEqual([
-      [{ id: 2, locale: 'pt_BR' }],
-    ]);
+    expect(wrapper.emitted('restoreVersion')).toEqual([[7]]);
+    expect(closeHistoryPanel).toHaveBeenCalled();
   });
 
-  it('does not emit when picking the current language', async () => {
+  it('waits for an in-flight save', () => {
+    const wrapper = mountEditor({ isUpdating: true });
+
+    restore(wrapper);
+
+    expect(wrapper.emitted('restoreVersion')).toBeUndefined();
+    expect(useAlert).toHaveBeenCalledWith(
+      'HELP_CENTER.EDIT_ARTICLE_PAGE.HEADER.SAVE_IN_PROGRESS'
+    );
+  });
+
+  it('waits for a publish or discard request', () => {
+    articleUiFlags.value = id => ({ isUpdating: id === 1 });
     const wrapper = mountEditor();
-    await wrapper.find('button').trigger('click');
-    await wrapper.findAll('li')[0].trigger('click');
-    expect(wrapper.emitted('switchTranslation')).toBeUndefined();
+
+    restore(wrapper);
+
+    expect(wrapper.emitted('restoreVersion')).toBeUndefined();
+    expect(useAlert).toHaveBeenCalledWith(
+      'HELP_CENTER.EDIT_ARTICLE_PAGE.HEADER.SAVE_IN_PROGRESS'
+    );
   });
 
-  it('does not switch while a file is uploading', async () => {
-    uploading = true;
+  it('waits for a queued autosave', () => {
     const wrapper = mountEditor();
-    await wrapper.find('button').trigger('click');
-    await wrapper.findAll('li')[1].trigger('click');
-    expect(wrapper.emitted('switchTranslation')).toBeUndefined();
+    wrapper
+      .findComponent(stubs.TextArea)
+      .vm.$emit('update:modelValue', 'Refund policy v2');
+
+    restore(wrapper);
+
+    expect(wrapper.emitted('restoreVersion')).toBeUndefined();
+    expect(useAlert).toHaveBeenCalledWith(
+      'HELP_CENTER.EDIT_ARTICLE_PAGE.HEADER.SAVE_IN_PROGRESS'
+    );
   });
 
-  it('offers to add a translation for a missing portal locale', async () => {
-    const wrapper = mountEditor({
-      article: { ...article, associatedArticles: [] },
-      allowedLocales: [
-        { code: 'en', name: 'English' },
-        { code: 'es', name: 'Spanish' },
-      ],
-    });
-    await wrapper.find('button').trigger('click');
+  it('waits for pending uploads', () => {
+    hasPendingUploads.mockReturnValue(true);
+    const wrapper = mountEditor();
 
-    const items = wrapper.findAll('li');
-    expect(items.map(item => item.text())).toEqual([
-      'English (en)',
-      'HELP_CENTER.ARTICLES_PAGE.ADD_TRANSLATION.TITLE',
-    ]);
+    restore(wrapper);
 
-    await items[1].trigger('click');
-    expect(openDialog).toHaveBeenCalled();
-    expect(wrapper.emitted('switchTranslation')).toBeUndefined();
+    expect(wrapper.emitted('restoreVersion')).toBeUndefined();
+    expect(useAlert).toHaveBeenCalledWith(
+      'HELP_CENTER.EDIT_ARTICLE_PAGE.HEADER.UPLOAD_IN_PROGRESS'
+    );
+    expect(closeHistoryPanel).not.toHaveBeenCalled();
   });
 
-  it('does not offer to add a translation when every locale exists', async () => {
-    const wrapper = mountEditor({
-      allowedLocales: [
-        { code: 'en', name: 'English' },
-        { code: 'pt_BR', name: 'Portuguese' },
-      ],
-    });
-    await wrapper.find('button').trigger('click');
-    expect(wrapper.text()).not.toContain('ADD_TRANSLATION');
-  });
+  it('blocks new uploads while a restore is in flight', async () => {
+    const wrapper = mountEditor();
+    const editor = () => wrapper.findComponent({ name: 'FullEditor' });
+    expect(editor().props('uploadsBlockedMessage')).toBe('');
 
-  it('hides the switch when there are no translations', () => {
-    const wrapper = mountEditor({
-      article: { ...article, associatedArticles: [] },
-    });
-    expect(wrapper.text()).not.toContain('English (en)');
+    await wrapper.setProps({ isRestoring: true });
+
+    expect(editor().props('uploadsBlockedMessage')).toBe(
+      'HELP_CENTER.EDIT_ARTICLE_PAGE.VERSION_HISTORY.RESTORE_IN_PROGRESS'
+    );
   });
 });

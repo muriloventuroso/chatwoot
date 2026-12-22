@@ -12,6 +12,7 @@ import {
   defineEmits,
 } from 'vue';
 import { useStore } from 'vuex';
+import { consolidateGroupReplicas } from 'dashboard/helper/groupConsolidation';
 import { useRouter, useRoute } from 'vue-router';
 import {
   useMapGetter,
@@ -32,6 +33,7 @@ import ConversationResolveAttributesModal from 'dashboard/components-next/Conver
 import { useUISettings } from 'dashboard/composables/useUISettings';
 import { useAlert, useAssignmentError } from 'dashboard/composables';
 import { useBulkActions } from 'dashboard/composables/chatlist/useBulkActions';
+import { useConversationStatsRefetch } from 'dashboard/composables/chatlist/useConversationStatsRefetch';
 import { useFilter } from 'shared/composables/useFilter';
 import { useTrack } from 'dashboard/composables';
 import { useI18n } from 'vue-i18n';
@@ -68,6 +70,7 @@ import {
 import { createFiltersMatcher } from '../store/modules/conversations/helpers/filterHelpers';
 import {
   humanAssignee,
+  isLastMessageSort,
   sortComparator,
 } from '../store/modules/conversations/helpers';
 import { CONVERSATION_EVENTS } from '../helper/AnalyticsHelper/events';
@@ -95,6 +98,8 @@ const resolveAttributesModalRef = ref(null);
 
 const activeAssigneeTab = ref(wootConstants.ASSIGNEE_TYPE.ME);
 const activeStatus = ref(wootConstants.STATUS_TYPE.OPEN);
+const sortOptions = useMapGetter('getConversationSortOptions');
+const accountUIFlags = useMapGetter('accounts/getUIFlags');
 const activeSortBy = ref(wootConstants.SORT_BY_TYPE.LAST_ACTIVITY_AT_DESC);
 const activeGroupType = ref('');
 const showAdvancedFilters = ref(false);
@@ -178,6 +183,14 @@ const activeFolder = computed(() => {
 
 const getContact = useMapGetter('contacts/getContact');
 const folderContactId = useMapGetter('customViews/getActiveFolderContactId');
+
+const filtersSelectInbox = computed(() => {
+  const conditions = [
+    ...(appliedFilters.value || []),
+    ...(activeFolder.value?.query?.payload || []),
+  ];
+  return conditions.some(condition => condition?.attribute_key === 'inbox_id');
+});
 
 const activeFolderName = computed(() => {
   return activeFolder.value?.name;
@@ -358,13 +371,6 @@ function filterByAssigneeTab(conversations) {
   return [...conversations];
 }
 
-function sortByUnreadStatus(conversations) {
-  // Pinned conversations lead this sort too, mirroring what every other sort option does.
-  return [...conversations].sort((a, b) =>
-    sortComparator(a, b, wootConstants.SORT_BY_TYPE.UNREAD, pinnedAtById.value)
-  );
-}
-
 const conversationList = computed(() => {
   let localConversationList = [];
 
@@ -394,11 +400,25 @@ const conversationList = computed(() => {
     );
   }
 
+  // A WhatsApp group whose replicas this person sees in several inboxes is one entry here, as the
+  // server's list is (#1131), folders and filters included. Filtered by inbox, each replica is that
+  // inbox's conversation.
+  if (!activeInbox.value && !filtersSelectInbox.value) {
+    localConversationList = consolidateGroupReplicas(
+      localConversationList,
+      new Set(store.state.conversations.allConversations.map(c => c.id))
+    );
+  }
+
   if (
     !hasAppliedFiltersOrActiveFolders.value &&
-    activeSortBy.value === wootConstants.SORT_BY_TYPE.UNREAD
+    (activeSortBy.value === wootConstants.SORT_BY_TYPE.UNREAD ||
+      isLastMessageSort(activeSortBy.value))
   ) {
-    localConversationList = sortByUnreadStatus(localConversationList);
+    // Pinned conversations lead this sort too, mirroring what every other sort option does.
+    localConversationList.sort((a, b) =>
+      sortComparator(a, b, activeSortBy.value, pinnedAtById.value)
+    );
   }
 
   return localConversationList;
@@ -430,9 +450,7 @@ function setFiltersFromUISettings() {
   const { conversations_filter_by: filterBy = {} } = uiSettings.value;
   const { status, order_by: orderBy, group_type: groupType } = filterBy;
   activeStatus.value = status || wootConstants.STATUS_TYPE.OPEN;
-  activeSortBy.value = Object.values(wootConstants.SORT_BY_TYPE).includes(
-    orderBy
-  )
+  activeSortBy.value = sortOptions.value.includes(orderBy)
     ? orderBy
     : wootConstants.SORT_BY_TYPE.LAST_ACTIVITY_AT_DESC;
   activeGroupType.value = groupType || '';
@@ -925,9 +943,9 @@ useEmitter(BUS_EVENTS.OPEN_CONVERSATION_GONE, () =>
   redirectToConversationList()
 );
 
-useEmitter('fetch_conversation_stats', () => {
-  if (hasAppliedFiltersOrActiveFolders.value) return;
-  store.dispatch('conversationStats/get', conversationFilters.value);
+useConversationStatsRefetch({
+  filters: conversationFilters,
+  isDisabled: hasAppliedFiltersOrActiveFolders,
 });
 useEmitter(CMD_SWITCH_TAB, updateAssigneeTab);
 useEmitter(CMD_MARK_UNREAD, markAsUnread);
@@ -978,7 +996,7 @@ const subscribePresenceForTopChats = () => {
 
 let presenceInterval = null;
 
-onMounted(() => {
+function initializeConversationList() {
   store.dispatch('setChatListFilters', conversationFilters.value);
   setFiltersFromUISettings();
   store.dispatch('setChatStatusFilter', activeStatus.value);
@@ -988,7 +1006,21 @@ onMounted(() => {
   if (hasActiveFolders.value) {
     store.dispatch('campaigns/get');
   }
+}
+
+onMounted(() => {
   presenceInterval = setInterval(subscribePresenceForTopChats, 60000);
+  const savedSort = uiSettings.value.conversations_filter_by?.order_by;
+  // Restore account-gated sorts after the in-flight account request settles.
+  if (isLastMessageSort(savedSort) && accountUIFlags.value.isFetchingItem) {
+    watch(
+      () => accountUIFlags.value.isFetchingItem,
+      initializeConversationList,
+      { once: true }
+    );
+    return;
+  }
+  initializeConversationList();
 });
 
 watch(assigneeTabItems, items => {

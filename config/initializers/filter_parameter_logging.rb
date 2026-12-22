@@ -3,13 +3,19 @@
 # Configure sensitive parameters which will be filtered from the log file.
 Rails.application.config.filter_parameters += [
   :password, :secret, :_key, :auth, :crypt, :salt, :certificate, :otp, :access, :private, :protected, :ssn,
-  :otp_secret, :otp_code, :backup_code, :mfa_token, :otp_backup_codes,
+  :install_url, :otp_secret, :otp_code, :backup_code, :mfa_token, :otp_backup_codes,
   # WhatsApp Web session import: `session` is a blob of impersonation credentials
   # (Noise/Signal keys, ADV signatures). Redact the whole key so no field leaks.
   :session,
   # A native inbox's proxy URL carries the proxy's user and password.
   :proxy_url
 ]
+
+# Canned response `files` are signed blob ids, which open the file without a session.
+Rails.application.config.filter_parameters += [/\Afiles\z/]
+
+# OAuth callback values are short-lived credentials.
+Rails.application.config.filter_parameters += [/\A(?:code|state)\z/]
 
 # Regex to filter all occurrences of 'token' in keys except for 'website_token'
 filter_regex = /\A(?!.*\bwebsite_token\b).*token/i

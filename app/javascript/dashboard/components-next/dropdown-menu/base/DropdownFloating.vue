@@ -10,6 +10,7 @@ const { trigger } = defineProps({
   },
 });
 
+const emit = defineEmits(['escape']);
 const menuRef = ref(null);
 
 // A modal <dialog> sits in the browser's top layer, above anything on <body>, so a menu opened
@@ -28,6 +29,7 @@ const { fixedPosition } = useDropdownPosition(trigger, menuRef, true, {
       class="overflow-y-auto"
       :class="fixedPosition.class"
       :style="fixedPosition.style"
+      @keydown.esc="emit('escape', $event)"
     >
       <div ref="menuRef" class="[&>*]:!static">
         <slot />

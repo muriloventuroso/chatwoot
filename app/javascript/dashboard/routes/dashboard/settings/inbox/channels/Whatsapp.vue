@@ -7,19 +7,19 @@ import ThreeSixtyDialogWhatsapp from './360DialogWhatsapp.vue';
 import CloudWhatsapp from './CloudWhatsapp.vue';
 import WhatsappManualSetup from './WhatsappManualSetup.vue';
 import WhatsappEmbeddedSignup from './WhatsappEmbeddedSignup.vue';
-import WhatsappAccessRequestDialog from '../components/WhatsappAccessRequestDialog.vue';
 import ChannelSelector from 'dashboard/components/ChannelSelector.vue';
 import BaileysWhatsapp from './BaileysWhatsapp.vue';
 import ZapiWhatsapp from './ZapiWhatsapp.vue';
 import SessionWhatsapp from './session/SessionWhatsapp.vue';
 import WhatsappLegacyProviderBanner from '../components/WhatsappLegacyProviderBanner.vue';
 import Banner from 'dashboard/components-next/banner/Banner.vue';
-import Button from 'dashboard/components-next/button/Button.vue';
 import Icon from 'dashboard/components-next/icon/Icon.vue';
 import { useAccount } from 'dashboard/composables/useAccount';
 import { useWhatsappSessionProviders } from 'dashboard/composables/useWhatsappSessionProviders';
 import { FEATURE_FLAGS } from 'dashboard/featureFlags';
 import { META_RESTRICTION_STATUS_URL } from 'dashboard/constants/globals';
+import FazerAiDocsLink from 'dashboard/components-next/fazer-ai-docs/FazerAiDocsLink.vue';
+import { FAZER_AI_DOCS_PATHS } from 'shared/helpers/fazerAiDocs';
 
 const props = defineProps({
   mode: {
@@ -38,7 +38,6 @@ const isConvertMode = computed(() => props.mode === 'convert');
 const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
-const accessRequestDialogRef = ref(null);
 const {
   isCloudFeatureEnabled,
   isOnChatwootCloud,
@@ -68,16 +67,6 @@ const PROVIDER_TYPES = {
   UAZAPI: 'uazapi',
 };
 
-// Upstream's own gate for the access-request card: the app id alone says embedded signup
-// exists on this installation. The fork's check below is the stricter one, and decides
-// whether the flow can actually run.
-const hasWhatsappAppId = computed(() => {
-  return (
-    window.chatwootConfig?.whatsappAppId &&
-    window.chatwootConfig.whatsappAppId !== 'none'
-  );
-});
-
 const hasEmbeddedSignupConfig = computed(() => {
   const { whatsappAppId, whatsappConfigurationId } =
     window.chatwootConfig ?? {};
@@ -90,6 +79,17 @@ const hasEmbeddedSignupConfig = computed(() => {
 });
 
 const selectedProvider = computed(() => route.query.provider);
+
+// The providers the docs.fazer.ai WhatsApp guide walks through: the official API and the QR code
+// providers the fork adds.
+const FAZER_AI_GUIDE_PROVIDERS = [
+  PROVIDER_TYPES.WHATSAPP,
+  PROVIDER_TYPES.BAILEYS,
+  PROVIDER_TYPES.ZAPI,
+  PROVIDER_TYPES.NATIVE,
+  PROVIDER_TYPES.UAZAPI,
+];
+const hasFazerAiGuide = provider => FAZER_AI_GUIDE_PROVIDERS.includes(provider);
 
 const INBOX_PROVIDER_TO_KEY = {
   whatsapp_cloud: PROVIDER_TYPES.WHATSAPP,
@@ -109,29 +109,23 @@ const isWhatsappEmbeddedSignupDisabled = computed(
   () => isMetaInboxCreationDisabled.value
 );
 
-const isWhatsappEmbeddedSignupFeatureEnabled = computed(
+const hasWhatsappEmbeddedSignup = computed(
   () =>
-    !isOnChatwootCloud.value ||
-    isCloudFeatureEnabled(FEATURE_FLAGS.WHATSAPP_EMBEDDED_SIGNUP_FLOW)
+    hasEmbeddedSignupConfig.value &&
+    (!isOnChatwootCloud.value ||
+      isCloudFeatureEnabled(FEATURE_FLAGS.WHATSAPP_EMBEDDED_SIGNUP_FLOW))
 );
 
-const shouldShowWhatsappEmbeddedSignup = computed(() => {
-  return (
+const shouldShowWhatsappEmbeddedSignup = computed(
+  () =>
     selectedProvider.value === PROVIDER_TYPES.WHATSAPP &&
-    hasEmbeddedSignupConfig.value &&
-    isWhatsappEmbeddedSignupFeatureEnabled.value
-  );
-});
+    hasWhatsappEmbeddedSignup.value
+);
 
-const shouldShowEmbeddedSignupAccessRequest = computed(() => {
-  return (
-    selectedProvider.value === PROVIDER_TYPES.WHATSAPP &&
-    isOnChatwootCloud.value &&
-    hasWhatsappAppId.value &&
-    !isWhatsappEmbeddedSignupFeatureEnabled.value &&
-    !isWhatsappEmbeddedSignupDisabled.value
-  );
-});
+const shouldUseManualSetup = computed(
+  () =>
+    isWhatsappEmbeddedSignupDisabled.value || !hasWhatsappEmbeddedSignup.value
+);
 
 const PROVIDER_CATALOG = computed(() => [
   // The order the picker shows them in: the official API first, then the connection by QR
@@ -141,7 +135,7 @@ const PROVIDER_CATALOG = computed(() => [
   {
     key: PROVIDER_TYPES.WHATSAPP,
     title: t('INBOX_MGMT.ADD.WHATSAPP.PROVIDERS.WHATSAPP_CLOUD'),
-    description: isWhatsappEmbeddedSignupDisabled.value
+    description: shouldUseManualSetup.value
       ? t('INBOX_MGMT.ADD.WHATSAPP.PROVIDERS.WHATSAPP_CLOUD_MANUAL_SETUP_DESC')
       : t('INBOX_MGMT.ADD.WHATSAPP.PROVIDERS.WHATSAPP_CLOUD_DESC'),
     icon: 'i-woot-whatsapp',
@@ -198,8 +192,12 @@ const CONVERT_PICKER_KEYS = [
 // withdraws the legacy ones) and per account, and the server is what knows both. Offering
 // a choice it would then refuse is worse than not offering it, and withdrawing one
 // becomes a server-side change.
-const { creatableProviders, descriptorFor, fetchProviders } =
-  useWhatsappSessionProviders();
+const {
+  creatableProviders,
+  unavailableProviders,
+  descriptorFor,
+  fetchProviders,
+} = useWhatsappSessionProviders();
 onMounted(fetchProviders);
 
 const creatableSessionKeys = computed(() =>
@@ -216,10 +214,27 @@ const isBetaProvider = key => Boolean(descriptorFor(key)?.beta);
 // Legacy the same way: the catalog says so, and a provider's withdrawal is a server change.
 const isLegacyProvider = key => Boolean(descriptorFor(key)?.legacy);
 
+const unavailableSessionKeys = computed(() =>
+  unavailableProviders.value.map(({ key }) => key)
+);
+const isUnavailableProvider = key => unavailableSessionKeys.value.includes(key);
+
+// Why a provider on the list cannot be opened now: the translated reason, followed by
+// what the server last saw go wrong (the statement to run, for a missing schema or
+// database), which is technical and stays as the server wrote it.
+const unavailableDescription = key => {
+  const detail = descriptorFor(key)?.unavailable_detail;
+  const reason = t(
+    'INBOX_MGMT.ADD.WHATSAPP.PROVIDERS.NATIVE_CONNECTOR_NOT_RUNNING'
+  );
+  return detail ? `${reason} ${detail}` : reason;
+};
+
 const availableProviders = computed(() => {
   const allowed = [
     ...(isConvertMode.value ? CONVERT_PICKER_KEYS : CREATE_PICKER_KEYS),
     ...creatableSessionKeys.value,
+    ...unavailableSessionKeys.value,
   ];
   return PROVIDER_CATALOG.value
     .filter(p => allowed.includes(p.key))
@@ -229,8 +244,10 @@ const availableProviders = computed(() => {
 // What this screen could actually open, not only what the catalog offers the account: a
 // conversion leaves out the inbox's own provider, so a native inbox being converted to a
 // legacy one has no native target to recommend.
-const isNativeAvailable = computed(() =>
-  availableProviders.value.some(({ key }) => key === PROVIDER_TYPES.NATIVE)
+const isNativeAvailable = computed(
+  () =>
+    !isUnavailableProvider(PROVIDER_TYPES.NATIVE) &&
+    availableProviders.value.some(({ key }) => key === PROVIDER_TYPES.NATIVE)
 );
 
 const currentProviderLabel = computed(() => {
@@ -250,6 +267,9 @@ const isValidSelectedProvider = computed(() => {
     if (selectedProvider.value === PROVIDER_TYPES.THREE_SIXTY_DIALOG)
       return true;
   }
+  // Listed so the picker can say why, never opened: `?provider=native` typed by hand
+  // while no connector runs stays on the picker.
+  if (isUnavailableProvider(selectedProvider.value)) return false;
   return availableProviders.value.some(
     ({ key }) => key === selectedProvider.value
   );
@@ -263,15 +283,18 @@ const showConfiguration = computed(
 );
 
 const providerSelectionDescription = computed(() =>
-  isWhatsappEmbeddedSignupDisabled.value
+  shouldUseManualSetup.value
     ? t('INBOX_MGMT.ADD.WHATSAPP.SELECT_PROVIDER.RESTRICTION_DESCRIPTION')
     : t('INBOX_MGMT.ADD.WHATSAPP.SELECT_PROVIDER.DESCRIPTION')
 );
 
+// Upstream's guided manual setup creates a new inbox, so only create mode is sent there. Converting
+// stays on `whatsapp`, which renders the fork's convert-aware form when embedded signup is not offered.
 const selectProvider = providerValue => {
   const targetProvider =
     providerValue === PROVIDER_TYPES.WHATSAPP &&
-    isWhatsappEmbeddedSignupDisabled.value
+    !isConvertMode.value &&
+    shouldUseManualSetup.value
       ? PROVIDER_TYPES.WHATSAPP_MANUAL
       : providerValue;
 
@@ -298,53 +321,11 @@ const isManualSetup = computed(
 const handleManualLinkClick = () => {
   selectProvider(PROVIDER_TYPES.WHATSAPP_MANUAL);
 };
-
-const requestEmbeddedSignupAccess = () => {
-  accessRequestDialogRef.value.open();
-};
 </script>
 
 <template>
   <div class="col-span-6 w-full h-full min-h-0 overflow-y-auto p-6">
-    <WhatsappAccessRequestDialog ref="accessRequestDialogRef" />
     <div v-if="isManualSetup">
-      <div
-        v-if="shouldShowEmbeddedSignupAccessRequest"
-        class="w-full p-5 mb-6 border rounded-xl border-n-weak bg-n-surface-2 text-start"
-      >
-        <div class="flex flex-wrap items-center gap-3">
-          <div
-            class="flex items-center justify-center flex-shrink-0 rounded-lg size-7 bg-n-slate-3"
-          >
-            <Icon icon="i-woot-whatsapp" class="size-5 text-n-slate-11" />
-          </div>
-          <span class="flex-1 min-w-0 text-heading-2 text-n-slate-12">
-            {{
-              $t('INBOX_MGMT.ADD.WHATSAPP.EMBEDDED_SIGNUP.ACCESS_REQUEST.TITLE')
-            }}
-          </span>
-          <Button
-            solid
-            blue
-            sm
-            class="flex-shrink-0"
-            icon="i-lucide-life-buoy"
-            :label="
-              $t(
-                'INBOX_MGMT.ADD.WHATSAPP.EMBEDDED_SIGNUP.ACCESS_REQUEST.BUTTON'
-              )
-            "
-            @click="requestEmbeddedSignupAccess"
-          />
-        </div>
-        <p class="mt-2 ms-10 max-w-3xl text-body-main text-n-slate-11">
-          {{
-            $t(
-              'INBOX_MGMT.ADD.WHATSAPP.EMBEDDED_SIGNUP.ACCESS_REQUEST.DESCRIPTION'
-            )
-          }}
-        </p>
-      </div>
       <Banner
         v-if="
           isWhatsappEmbeddedSignupDisabled &&
@@ -371,6 +352,9 @@ const requestEmbeddedSignupAccess = () => {
           </span>
         </div>
       </Banner>
+      <FazerAiDocsLink :path="FAZER_AI_DOCS_PATHS.WHATSAPP" class="mb-4">
+        {{ $t('FAZER_AI_DOCS.WHATSAPP') }}
+      </FazerAiDocsLink>
       <!-- The guided setup creates an inbox. Converting keeps the fork's form, which knows the inbox it is converting. -->
       <CloudWhatsapp v-if="isConvertMode" :mode="mode" :inbox="inbox" />
       <WhatsappManualSetup v-else />
@@ -395,6 +379,9 @@ const requestEmbeddedSignupAccess = () => {
               : providerSelectionDescription
           }}
         </p>
+        <FazerAiDocsLink :path="FAZER_AI_DOCS_PATHS.WHATSAPP" class="mt-2">
+          {{ $t('FAZER_AI_DOCS.WHATSAPP') }}
+        </FazerAiDocsLink>
       </div>
 
       <div
@@ -404,10 +391,15 @@ const requestEmbeddedSignupAccess = () => {
           v-for="provider in availableProviders"
           :key="provider.key"
           :title="provider.title"
-          :description="provider.description"
+          :description="
+            isUnavailableProvider(provider.key)
+              ? unavailableDescription(provider.key)
+              : provider.description
+          "
           :icon="provider.icon"
           :is-beta="isBetaProvider(provider.key)"
           :is-legacy="isLegacyProvider(provider.key)"
+          :disabled="isUnavailableProvider(provider.key)"
           @click="selectProvider(provider.key)"
         />
       </div>
@@ -420,6 +412,13 @@ const requestEmbeddedSignupAccess = () => {
         class="mb-4"
         @use-native="selectProvider(PROVIDER_TYPES.NATIVE)"
       />
+      <FazerAiDocsLink
+        v-if="hasFazerAiGuide(selectedProvider)"
+        :path="FAZER_AI_DOCS_PATHS.WHATSAPP"
+        class="mb-4"
+      >
+        {{ $t('FAZER_AI_DOCS.WHATSAPP') }}
+      </FazerAiDocsLink>
       <div class="px-6 py-5 rounded-2xl border border-n-weak">
         <!-- Show embedded signup if app ID is configured -->
         <div v-if="shouldShowWhatsappEmbeddedSignup">

@@ -129,6 +129,39 @@ RSpec.describe 'Webhooks::WhatsappController', type: :request do
         expect(Webhooks::WhatsappEventsJob).to have_received(:perform_later).with(hash_including(payload.deep_stringify_keys))
       end
 
+      context 'when the query string has fields that conflict with the body' do
+        let(:entries) { [{ changes: [{ field: 'messages', value: { statuses: [{ id: 'wamid.body', status: 'sent' }] } }] }] }
+        let(:query_entries) { [{ changes: [{ field: 'messages', value: { messages: [{ id: 'wamid.query', type: 'text' }] } }] }] }
+        let(:query) { Rack::Utils.build_nested_query(entry: query_entries, phone_number: '999') }
+        let(:expected_payload) { payload.deep_stringify_keys.merge('phone_number' => '123221321') }
+
+        it 'enqueues the request body' do
+          post_whatsapp_webhook("/webhooks/whatsapp/123221321?#{query}", body)
+
+          expect(response).to have_http_status(:ok)
+          expect(Webhooks::WhatsappEventsJob).to have_received(:perform_later).with(expected_payload)
+        end
+
+        it 'enqueues the request body when it is not sent as JSON' do
+          with_modified_env WHATSAPP_APP_SECRET: client_secret do
+            post "/webhooks/whatsapp/123221321?#{query}",
+                 params: body,
+                 headers: { 'CONTENT_TYPE' => 'text/plain', 'X-Hub-Signature-256' => signature_for(body) }
+          end
+
+          expect(response).to have_http_status(:ok)
+          expect(Webhooks::WhatsappEventsJob).to have_received(:perform_later).with(expected_payload)
+        end
+
+        it 'does not skip the body when the query string has only tracking events' do
+          tracking_query = Rack::Utils.build_nested_query(entry: [{ changes: [tracking_change] }])
+          post_whatsapp_webhook("/webhooks/whatsapp/123221321?#{tracking_query}", body)
+
+          expect(response).to have_http_status(:ok)
+          expect(Webhooks::WhatsappEventsJob).to have_received(:perform_later).with(expected_payload)
+        end
+      end
+
       context 'with no entries' do
         let(:entries) { [] }
 
@@ -204,6 +237,7 @@ RSpec.describe 'Webhooks::WhatsappController', type: :request do
     # refused once the installation closes it.
     context 'with an inbox that has no app secret' do
       let(:dialog_channel) { create(:channel_whatsapp, provider: 'default', sync_templates: false, validate_provider_config: false) }
+      let(:dialog_url) { "/webhooks/whatsapp/#{dialog_channel.phone_number}?webhook_token=#{dialog_channel.provider_config['webhook_token']}" }
       let(:manual_channel) do
         channel.tap do |legacy|
           legacy.update_column(:provider_config, legacy.provider_config.except('app_secret', 'source')) # rubocop:disable Rails/SkipsModelValidations
@@ -213,7 +247,7 @@ RSpec.describe 'Webhooks::WhatsappController', type: :request do
       before { allow(Webhooks::WhatsappEventsJob).to receive(:perform_later) }
 
       it 'takes their webhooks unsigned by default' do
-        post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{dialog_channel.phone_number}", body)
+        post_unsigned_whatsapp_webhook(dialog_url, body)
         expect(response).to have_http_status(:success)
 
         post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{manual_channel.phone_number}", body)
@@ -225,7 +259,7 @@ RSpec.describe 'Webhooks::WhatsappController', type: :request do
       it 'refuses them unsigned when WHATSAPP_ACCEPT_UNSIGNED_WEBHOOKS is false' do
         env = { WHATSAPP_APP_SECRET: client_secret, WHATSAPP_ACCEPT_UNSIGNED_WEBHOOKS: 'false' }
 
-        post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{dialog_channel.phone_number}", body, env: env)
+        post_unsigned_whatsapp_webhook(dialog_url, body, env: env)
         expect(response).to have_http_status(:unauthorized)
 
         post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{manual_channel.phone_number}", body, env: env)
@@ -244,6 +278,128 @@ RSpec.describe 'Webhooks::WhatsappController', type: :request do
 
       expect(response).to have_http_status(:unauthorized)
       expect(Webhooks::WhatsappEventsJob).not_to have_received(:perform_later)
+    end
+
+    context 'with 360dialog channels' do
+      let(:dialog_channel) { create(:channel_whatsapp, provider: 'default', sync_templates: false, validate_provider_config: false) }
+      let(:webhook_token) { dialog_channel.provider_config['webhook_token'] }
+
+      before { allow(Webhooks::WhatsappEventsJob).to receive(:perform_later) }
+
+      it 'accepts webhooks with the channel webhook token' do
+        post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{dialog_channel.phone_number}?webhook_token=#{webhook_token}", body)
+
+        expect(response).to have_http_status(:success)
+        expect(Webhooks::WhatsappEventsJob).to have_received(:perform_later).with(hash_excluding('webhook_token'))
+      end
+
+      it 'rejects webhooks without the webhook token' do
+        post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{dialog_channel.phone_number}", body)
+
+        expect(response).to have_http_status(:unauthorized)
+        expect(Webhooks::WhatsappEventsJob).not_to have_received(:perform_later)
+      end
+
+      it 'rejects webhooks with an invalid webhook token' do
+        post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{dialog_channel.phone_number}?webhook_token=invalid", body)
+
+        expect(response).to have_http_status(:unauthorized)
+        expect(Webhooks::WhatsappEventsJob).not_to have_received(:perform_later)
+      end
+
+      it 'accepts webhooks for channels that do not have a webhook token yet' do
+        dialog_channel.update_column(:provider_config, dialog_channel.provider_config.except('webhook_token')) # rubocop:disable Rails/SkipsModelValidations
+
+        post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{dialog_channel.phone_number}", body)
+
+        expect(response).to have_http_status(:success)
+        expect(Webhooks::WhatsappEventsJob).to have_received(:perform_later)
+      end
+
+      it 'does not resolve the channel from the query string' do
+        dialog_channel.update_column(:provider_config, dialog_channel.provider_config.except('webhook_token')) # rubocop:disable Rails/SkipsModelValidations
+        metadata = { display_phone_number: dialog_channel.phone_number.delete_prefix('+'),
+                     phone_number_id: dialog_channel.provider_config['phone_number_id'] }
+        query = Rack::Utils.build_nested_query(entry: [{ changes: [{ value: { metadata: metadata } }] }])
+
+        post_unsigned_whatsapp_webhook("/webhooks/whatsapp/123221321?#{query}", { object: 'whatsapp_business_account' }.to_json)
+
+        expect(response).to have_http_status(:unauthorized)
+        expect(Webhooks::WhatsappEventsJob).not_to have_received(:perform_later)
+      end
+    end
+
+    context 'with a manual whatsapp cloud channel' do
+      let(:channel_body) do
+        {
+          object: 'whatsapp_business_account',
+          entry: [{
+            changes: [{
+              value: {
+                metadata: {
+                  display_phone_number: channel.phone_number.delete_prefix('+'),
+                  phone_number_id: channel.provider_config['phone_number_id']
+                }
+              }
+            }]
+          }]
+        }.to_json
+      end
+
+      before do
+        allow(Webhooks::WhatsappEventsJob).to receive(:perform_later)
+      end
+
+      context 'when the app secret is configured' do
+        let(:channel_secret) { 'channel-whatsapp-secret' }
+
+        before do
+          channel.update!(provider_config: channel.provider_config.merge('source' => 'manual_setup_v2', 'app_secret' => channel_secret))
+        end
+
+        it 'accepts payloads signed with the app secret' do
+          post_whatsapp_webhook("/webhooks/whatsapp/#{channel.phone_number}", channel_body,
+                                signature: signature_for(channel_body, channel_secret), env: {})
+
+          expect(response).to have_http_status(:success)
+          expect(Webhooks::WhatsappEventsJob).to have_received(:perform_later)
+        end
+
+        it 'rejects unsigned payloads' do
+          post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{channel.phone_number}", channel_body)
+
+          expect(response).to have_http_status(:unauthorized)
+          expect(Webhooks::WhatsappEventsJob).not_to have_received(:perform_later)
+        end
+
+        it 'rejects payloads with an invalid signature' do
+          post_whatsapp_webhook("/webhooks/whatsapp/#{channel.phone_number}", channel_body, signature: 'sha256=invalid-signature')
+
+          expect(response).to have_http_status(:unauthorized)
+          expect(Webhooks::WhatsappEventsJob).not_to have_received(:perform_later)
+        end
+      end
+
+      context 'when the app secret is pending setup' do
+        before do
+          channel.provider_config = channel.provider_config.except('app_secret', 'app_secret_key', 'api_secret', 'client_secret', 'source')
+          channel.save!(validate: false)
+        end
+
+        it 'accepts payloads signed with the installation app secret' do
+          post_whatsapp_webhook("/webhooks/whatsapp/#{channel.phone_number}", channel_body)
+
+          expect(response).to have_http_status(:success)
+          expect(Webhooks::WhatsappEventsJob).to have_received(:perform_later)
+        end
+
+        it 'keeps accepting unverified payloads' do
+          post_unsigned_whatsapp_webhook("/webhooks/whatsapp/#{channel.phone_number}", channel_body)
+
+          expect(response).to have_http_status(:success)
+          expect(Webhooks::WhatsappEventsJob).to have_received(:perform_later)
+        end
+      end
     end
 
     it 'returns unauthorized when signature is missing' do

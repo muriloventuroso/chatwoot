@@ -11,6 +11,11 @@ import { useAdmin } from 'dashboard/composables/useAdmin';
 import { copyTextToClipboard } from 'shared/helpers/clipboard';
 import CustomAttribute from 'dashboard/components/CustomAttribute.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
+import {
+  CONTACT_FIELD_LABELS,
+  requestErrorMessage,
+} from 'dashboard/helper/requestErrorMessage';
+import UnverifiedLinkPrompt from 'dashboard/components-next/Conversation/UnverifiedLinkPrompt.vue';
 
 const props = defineProps({
   attributeType: {
@@ -38,6 +43,7 @@ const { uiSettings, updateUISettings } = useUISettings();
 const { isAdmin } = useAdmin();
 
 const dragging = ref(false);
+const unverifiedLinkPrompt = ref(null);
 
 const [showAllAttributes, toggleShowAllAttributes] = useToggle(false);
 
@@ -64,6 +70,11 @@ const customAttributes = computed(() => {
 });
 
 const conversationId = computed(() => currentChat.value.id);
+
+// The visitor's widget can set these values, so their links get the same check as message links.
+const onAttributeClick = event => {
+  unverifiedLinkPrompt.value.interceptClick(event);
+};
 
 const toggleButtonText = computed(() =>
   !showAllAttributes.value
@@ -204,15 +215,19 @@ const onUpdate = async (key, value) => {
         customAttributes: updatedAttributes,
       });
     } else {
-      store.dispatch('contacts/update', {
+      await store.dispatch('contacts/update', {
         id: props.contactId,
         customAttributes: updatedAttributes,
       });
     }
     useAlert(t('CUSTOM_ATTRIBUTES.FORM.UPDATE.SUCCESS'));
   } catch (error) {
-    const errorMessage =
-      error?.response?.message || t('CUSTOM_ATTRIBUTES.FORM.UPDATE.ERROR');
+    const errorMessage = requestErrorMessage(
+      error,
+      t,
+      'CUSTOM_ATTRIBUTES.FORM.UPDATE.ERROR',
+      CONTACT_FIELD_LABELS
+    );
     useAlert(errorMessage);
   }
 };
@@ -226,15 +241,19 @@ const onDelete = async key => {
         customAttributes: updatedAttributes,
       });
     } else {
-      store.dispatch('contacts/deleteCustomAttributes', {
+      await store.dispatch('contacts/deleteCustomAttributes', {
         id: props.contactId,
         customAttributes: [key],
       });
     }
     useAlert(t('CUSTOM_ATTRIBUTES.FORM.DELETE.SUCCESS'));
   } catch (error) {
-    const errorMessage =
-      error?.response?.message || t('CUSTOM_ATTRIBUTES.FORM.DELETE.ERROR');
+    const errorMessage = requestErrorMessage(
+      error,
+      t,
+      'CUSTOM_ATTRIBUTES.FORM.DELETE.ERROR',
+      CONTACT_FIELD_LABELS
+    );
     useAlert(errorMessage);
   }
 };
@@ -255,7 +274,11 @@ const evenClass = [
 </script>
 
 <template>
-  <div class="conversation--details">
+  <div
+    class="conversation--details"
+    @click="onAttributeClick"
+    @auxclick="onAttributeClick"
+  >
     <Draggable
       :list="displayedElements"
       :disabled="!showAllAttributes"
@@ -329,6 +352,7 @@ const evenClass = [
         @click="onClickToggle"
       />
     </div>
+    <UnverifiedLinkPrompt ref="unverifiedLinkPrompt" />
   </div>
 </template>
 

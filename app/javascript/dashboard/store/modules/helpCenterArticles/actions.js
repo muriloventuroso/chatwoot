@@ -2,8 +2,12 @@ import articlesAPI from 'dashboard/api/helpCenter/articles';
 import { uploadExternalImage, uploadFile } from 'dashboard/helper/uploadHelper';
 import { throwErrorMessage } from 'dashboard/store/utils/api';
 import camelcaseKeys from 'camelcase-keys';
+import { useAbortableRequest } from 'dashboard/composables/useAbortableRequest';
 
 import types from '../../mutation-types';
+
+const articleListRequest = useAbortableRequest();
+
 export const actions = {
   index: async (
     { commit },
@@ -16,35 +20,41 @@ export const actions = {
       categorySlug,
       sort,
       query,
-      signal,
     }
   ) => {
     try {
       commit(types.SET_UI_FLAG, { isFetching: true });
-      const { data } = await articlesAPI.getArticles({
-        pageNumber,
-        portalSlug,
-        locale,
-        status,
-        authorId,
-        categorySlug,
-        sort,
-        query,
-        signal,
+      return await articleListRequest.run(async signal => {
+        try {
+          const { data } = await articlesAPI.getArticles({
+            pageNumber,
+            portalSlug,
+            locale,
+            status,
+            authorId,
+            categorySlug,
+            sort,
+            query,
+            signal,
+          });
+          if (signal.aborted) return null;
+
+          const payload = camelcaseKeys(data.payload);
+          const meta = camelcaseKeys(data.meta);
+          const articleIds = payload.map(article => article.id);
+          commit(types.CLEAR_ARTICLES);
+          commit(types.ADD_MANY_ARTICLES, payload);
+          commit(types.SET_ARTICLES_META, meta);
+          commit(types.ADD_MANY_ARTICLES_ID, articleIds);
+          return articleIds;
+        } finally {
+          if (!signal.aborted) {
+            commit(types.SET_UI_FLAG, { isFetching: false });
+          }
+        }
       });
-      const payload = camelcaseKeys(data.payload);
-      const meta = camelcaseKeys(data.meta);
-      const articleIds = payload.map(article => article.id);
-      commit(types.CLEAR_ARTICLES);
-      commit(types.ADD_MANY_ARTICLES, payload);
-      commit(types.SET_ARTICLES_META, meta);
-      commit(types.ADD_MANY_ARTICLES_ID, articleIds);
-      return articleIds;
     } catch (error) {
       return throwErrorMessage(error);
-    } finally {
-      // A superseded request leaves the flag to the one that replaced it.
-      if (!signal?.aborted) commit(types.SET_UI_FLAG, { isFetching: false });
     }
   },
 
@@ -78,8 +88,10 @@ export const actions = {
       commit(types.ADD_ARTICLE, payload);
       commit(types.ADD_ARTICLE_ID, articleId);
       commit(types.SET_UI_FLAG, { isFetching: false });
+      return articleId;
     } catch (error) {
       commit(types.SET_UI_FLAG, { isFetching: false });
+      return null;
     }
   },
 
@@ -135,18 +147,26 @@ export const actions = {
       draft_content: null,
     }),
 
-  updateArticleMeta: async ({ commit }, { portalSlug, locale }) => {
+  restoreVersion: async ({ commit }, { portalSlug, articleId, versionId }) => {
+    commit(types.UPDATE_ARTICLE_FLAG, {
+      uiFlags: { isUpdating: true },
+      articleId,
+    });
     try {
-      const { data } = await articlesAPI.getArticles({
-        pageNumber: 1,
+      const { data } = await articlesAPI.restoreVersion({
         portalSlug,
-        locale,
+        articleId,
+        versionId,
       });
-      const meta = camelcaseKeys(data.meta);
-      const { currentPage, ...metaWithoutCurrentPage } = meta;
-      commit(types.SET_ARTICLES_META, metaWithoutCurrentPage);
+      commit(types.UPDATE_ARTICLE, camelcaseKeys(data.payload));
+      return articleId;
     } catch (error) {
-      throwErrorMessage(error);
+      return throwErrorMessage(error);
+    } finally {
+      commit(types.UPDATE_ARTICLE_FLAG, {
+        uiFlags: { isUpdating: false },
+        articleId,
+      });
     }
   },
 

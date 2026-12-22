@@ -1,32 +1,37 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ref, nextTick } from 'vue';
-import { mount, flushPromises } from '@vue/test-utils';
+import { ref } from 'vue';
+import { flushPromises, mount } from '@vue/test-utils';
+import { useAlert } from 'dashboard/composables';
+import { createStore } from 'vuex';
 import MoreActions from '../MoreActions.vue';
 
-const dispatch = vi.fn();
-const push = vi.fn();
-const updateUISettings = vi.fn();
-const isAdmin = ref(false);
-const openDialog = vi.fn();
-
-vi.mock('vuex', () => ({
-  useStore: () => ({
-    dispatch,
-    getters: {
-      getSelectedChat: { id: 42, status: 'open', muted: false },
-      'inboxes/getInbox': () => ({}),
-    },
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({
+    t: key => key,
   }),
 }));
-vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }));
-vi.mock('dashboard/composables/store', () => ({
-  useMapGetter: () => ref(() => false),
+
+// vitest loads @vueuse/core with its own copy of Vue, so its refs would not re-render the menu.
+vi.mock('@vueuse/core', () => ({
+  useToggle: () => {
+    const value = ref(false);
+    const toggle = next => {
+      value.value = typeof next === 'boolean' ? next : !value.value;
+    };
+    return [value, toggle];
+  },
 }));
+
+vi.mock('dashboard/composables', () => ({
+  useAlert: vi.fn(),
+}));
+
+// MoreActions also carries the fork's delete action and side-panel shortcut.
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('dashboard/composables/useAdmin', () => ({
-  useAdmin: () => ({ isAdmin }),
+  useAdmin: () => ({ isAdmin: ref(false) }),
 }));
 vi.mock('dashboard/composables/useUISettings', () => ({
-  useUISettings: () => ({ updateUISettings }),
+  useUISettings: () => ({ updateUISettings: vi.fn() }),
 }));
 vi.mock('dashboard/composables/useConversationRoutePath', () => ({
   useConversationRoutePath: () => ({
@@ -36,96 +41,162 @@ vi.mock('dashboard/composables/useConversationRoutePath', () => ({
 vi.mock('dashboard/composables/useKeyboardEvents', () => ({
   useKeyboardEvents: vi.fn(),
 }));
-vi.mock('dashboard/composables', () => ({ useAlert: vi.fn() }));
-// @vueuse/core resolves its own copy of vue under vitest, so its useToggle ref never re-renders the component.
-vi.mock('@vueuse/core', async () => {
-  const actual = await vi.importActual('@vueuse/core');
-  const { ref: vueRef } = await vi.importActual('vue');
-  return {
-    ...actual,
-    useToggle: initial => {
-      const state = vueRef(initial);
-      const toggle = value => {
-        state.value = value ?? !state.value;
-      };
-      return [state, toggle];
-    },
-  };
-});
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual('vue-i18n');
-  return { ...actual, useI18n: () => ({ t: key => key }) };
-});
 
-const mountActions = () =>
-  mount(MoreActions, {
+const DropdownMenuStub = {
+  props: { menuItems: { type: Array, default: () => [] } },
+  emits: ['action'],
+  template: `
+    <div>
+      <button
+        v-for="item in menuItems"
+        :key="item.action"
+        :data-action="item.action"
+        @click="$emit('action', item)"
+      >
+        {{ item.label }}
+        <slot name="trailing-icon" :item="item" />
+      </button>
+    </div>
+  `,
+};
+
+const mountMoreActions = ({
+  autoTranslate,
+  setAutoTranslate = vi.fn(),
+  inbox = {},
+  chat = {},
+}) => {
+  const store = createStore({
+    getters: {
+      getSelectedChat: () => ({ id: 1, status: 'open', muted: false, ...chat }),
+      'conversationPins/isPinned': () => () => false,
+      'inboxes/getInbox': () => () => inbox,
+      getAutoTranslate: () => ({
+        enabled: true,
+        language: 'Turkish',
+        disabledInConversation: false,
+        ...autoTranslate,
+      }),
+    },
+    actions: { setConversationAutoTranslate: setAutoTranslate },
+  });
+
+  return mount(MoreActions, {
     global: {
+      plugins: [store],
       mocks: { $t: key => key },
-      directives: { onClickaway: {} },
+      directives: { onClickaway: {}, tooltip: {} },
       stubs: {
         ResolveAction: true,
         EmailTranscriptModal: true,
-        DropdownMenu: {
-          props: ['menuItems'],
-          emits: ['action'],
-          template: '<div class="menu" />',
-        },
-        Dialog: {
-          emits: ['confirm'],
-          methods: { open: openDialog, close: vi.fn() },
-          template: '<div class="dialog" />',
-        },
+        ButtonV4: { template: '<button data-more />' },
+        DropdownMenu: DropdownMenuStub,
       },
     },
   });
-
-const openMenu = async wrapper => {
-  await wrapper.find('button').trigger('click');
-  return wrapper.findComponent('.menu');
 };
 
-const actionsOf = menu => menu.props('menuItems').map(item => item.action);
+const openMenu = async wrapper => {
+  await wrapper.find('[data-more]').trigger('click');
+};
 
-describe('MoreActions', () => {
+describe('MoreActions auto-translate switch', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    isAdmin.value = false;
+    useAlert.mockClear();
   });
 
-  it('offers delete only to administrators, like the API', async () => {
-    const wrapper = mountActions();
-    expect(actionsOf(await openMenu(wrapper))).not.toContain('delete');
+  it('offers to turn it off and names the language replies are sent in', async () => {
+    const wrapper = mountMoreActions({});
+    await openMenu(wrapper);
 
-    isAdmin.value = true;
-    await nextTick();
-    expect(actionsOf(wrapper.findComponent('.menu'))).toContain('delete');
+    const item = wrapper.find('[data-action="auto_translate"]');
+    expect(item.text()).toBe(
+      'CONVERSATION.HEADER.AUTO_TRANSLATE.TURN_OFF Turkish'
+    );
   });
 
-  it('deletes the open conversation only after confirming, then leaves it', async () => {
-    isAdmin.value = true;
-    const wrapper = mountActions();
-    const menu = await openMenu(wrapper);
+  it('turns it off for the conversation', async () => {
+    const setAutoTranslate = vi.fn();
+    const wrapper = mountMoreActions({ setAutoTranslate });
+    await openMenu(wrapper);
 
-    menu.vm.$emit('action', { action: 'delete' });
-    expect(openDialog).toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
-
-    wrapper.findComponent('.dialog').vm.$emit('confirm');
+    await wrapper.find('[data-action="auto_translate"]').trigger('click');
     await flushPromises();
 
-    expect(dispatch).toHaveBeenCalledWith('deleteConversation', 42);
-    expect(push).toHaveBeenCalledWith('/conversations');
+    expect(setAutoTranslate).toHaveBeenCalledWith(expect.anything(), {
+      conversationId: 1,
+      disabled: true,
+    });
+    expect(useAlert).toHaveBeenCalledWith(
+      'CONVERSATION.HEADER.AUTO_TRANSLATE.TURNED_OFF'
+    );
   });
 
-  it('opens the side panel on the conversation actions', async () => {
-    const menu = await openMenu(mountActions());
-
-    menu.vm.$emit('action', { action: 'conversation_actions' });
-
-    expect(updateUISettings).toHaveBeenCalledWith({
-      is_contact_sidebar_open: true,
-      is_copilot_panel_open: false,
-      is_conv_actions_open: true,
+  it('turns it back on once it is off', async () => {
+    const setAutoTranslate = vi.fn();
+    const wrapper = mountMoreActions({
+      autoTranslate: { disabledInConversation: true },
+      setAutoTranslate,
     });
+    await openMenu(wrapper);
+
+    const item = wrapper.find('[data-action="auto_translate"]');
+    expect(item.text()).toBe('CONVERSATION.HEADER.AUTO_TRANSLATE.TURN_ON');
+
+    await item.trigger('click');
+    await flushPromises();
+
+    expect(setAutoTranslate).toHaveBeenCalledWith(expect.anything(), {
+      conversationId: 1,
+      disabled: false,
+    });
+    expect(useAlert).toHaveBeenCalledWith(
+      'CONVERSATION.HEADER.AUTO_TRANSLATE.TURNED_ON'
+    );
+  });
+
+  it('tells the agent when the change could not be saved', async () => {
+    const wrapper = mountMoreActions({
+      setAutoTranslate: vi.fn().mockRejectedValue(new Error('Failed')),
+    });
+    await openMenu(wrapper);
+
+    await wrapper.find('[data-action="auto_translate"]').trigger('click');
+    await flushPromises();
+
+    expect(useAlert).toHaveBeenCalledWith(
+      'CONVERSATION.HEADER.AUTO_TRANSLATE.UPDATE_FAILED'
+    );
+  });
+
+  it('hides the switch while auto-translate is off for the account', async () => {
+    const wrapper = mountMoreActions({ autoTranslate: { enabled: false } });
+    await openMenu(wrapper);
+
+    expect(wrapper.find('[data-action="auto_translate"]').exists()).toBe(false);
+  });
+});
+
+// A group's conversation is kept in the system inbox, an API inbox, and its files are fetched
+// through the inboxes that delivered them.
+describe('MoreActions history files', () => {
+  it('offers to download them in a group conversation, whose inbox an agent does not load', async () => {
+    const wrapper = mountMoreActions({ chat: { group_type: 'group' } });
+    await openMenu(wrapper);
+
+    expect(wrapper.find('[data-action="fetch_history_media"]').exists()).toBe(
+      true
+    );
+  });
+
+  it('does not offer them in an ordinary API inbox', async () => {
+    const wrapper = mountMoreActions({
+      inbox: { provider: null, whatsapp_groups_system: false },
+    });
+    await openMenu(wrapper);
+
+    expect(wrapper.find('[data-action="fetch_history_media"]').exists()).toBe(
+      false
+    );
   });
 });

@@ -53,6 +53,7 @@ const buildStore = ({
   // Administrators reply on any conversation, which keeps the assignment gate out of tests about something else.
   currentRole = 'administrator',
   signature = '',
+  lastEmail = null,
 }) =>
   createStore({
     state: {
@@ -83,7 +84,7 @@ const buildStore = ({
       getCurrentAccountId: () => 1,
       getMessageSignature: () => signature,
       getUISettings: () => uiSettings,
-      getLastEmailInSelectedChat: () => null,
+      getLastEmailInSelectedChat: () => lastEmail,
       'globalConfig/get': () => ({}),
       'globalConfig/isMetaMessageSendingDisabled': () =>
         isMetaMessageSendingDisabled,
@@ -129,6 +130,7 @@ const mountWith = ({
   uiSettings,
   currentRole,
   signature,
+  lastEmail,
 }) => {
   const store = buildStore({
     inbox,
@@ -140,6 +142,7 @@ const mountWith = ({
     uiSettings,
     currentRole,
     signature,
+    lastEmail,
   });
   const wrapper = shallowMount(ReplyBox, {
     global: {
@@ -409,6 +412,19 @@ describe('ReplyBox', () => {
 
     expect(topPanel(wrapper).isReplyRestricted).toBe(true);
     expect(bottomPanel(wrapper).isOnPrivateNote).toBe(true);
+  });
+
+  // A WhatsApp group's replica is composed for its own inbox (#1138), one part per message.
+  it('composes a group reply for its own inbox, one part per message', () => {
+    const { wrapper } = mountWith({
+      inbox: {},
+      inboxes: { 1: { channel_type: 'Channel::Whatsapp' } },
+      chat: { group_type: 'group', inbox_id: 1 },
+    });
+
+    expect(wrapper.vm.inbox.id).toBe(1);
+    expect(wrapper.vm.isAWhatsAppChannel).toBe(true);
+    expect(wrapper.vm.sendsPartsSeparately).toBe(true);
   });
 
   it('hides the template action when the inbox has no templates synced', () => {
@@ -1276,24 +1292,6 @@ describe('ReplyBox', () => {
       wrapper.unmount();
     });
 
-    it('leaves the signature out of the draft, since it is added at send time', async () => {
-      const { wrapper } = mountWith({
-        chat: REPLIABLE,
-        inbox: { channel_type: 'Channel::WebWidget' },
-        uiSettings: { channel_webwidget_signature_enabled: true },
-        signature: 'Regards, Agent',
-      });
-      await flushPromises();
-      wrapper.vm.message = 'Hello';
-      wrapper.vm.copilot.showEditor.value = true;
-
-      emitter.emit(BUS_EVENTS.INSERT_INTO_RICH_EDITOR, 'Thanks for writing');
-      await nextTick();
-
-      expect(wrapper.vm.message).toBe('Hello\nThanks for writing');
-      wrapper.unmount();
-    });
-
     it('strips formatting the channel cannot carry', async () => {
       const { wrapper } = mountWith({
         chat: REPLIABLE,
@@ -1323,6 +1321,452 @@ describe('ReplyBox', () => {
       await nextTick();
 
       expect(wrapper.vm.message).toBe('Hello');
+      wrapper.unmount();
+    });
+    it('leaves the signature out of the draft, since it is added at send time', async () => {
+      const { wrapper } = mountWith({
+        chat: REPLIABLE,
+        inbox: { channel_type: 'Channel::WebWidget' },
+        uiSettings: { channel_webwidget_signature_enabled: true },
+        signature: 'Regards, Agent',
+      });
+      await flushPromises();
+      wrapper.vm.message = 'Hello';
+      wrapper.vm.copilot.showEditor.value = true;
+
+      emitter.emit(BUS_EVENTS.INSERT_INTO_RICH_EDITOR, 'Thanks for writing');
+      await nextTick();
+
+      expect(wrapper.vm.message).toBe('Hello\nThanks for writing');
+      wrapper.unmount();
+    });
+  });
+
+  describe('email quote flag', () => {
+    const EMAIL_INBOX = {
+      channel_type: 'Channel::Email',
+      email: 'support@acme.inc',
+    };
+    const LAST_EMAIL = {
+      id: 5,
+      message_type: 0,
+      content: 'Where is my order?',
+      created_at: 1700000000,
+      content_attributes: { email: { from: ['priya@example.com'] } },
+    };
+    const mountEmail = () =>
+      mountWith({ inbox: EMAIL_INBOX, chat: REPLIABLE, lastEmail: LAST_EMAIL });
+
+    it('flags a reply that ends with the appended thread', () => {
+      const { wrapper } = mountEmail();
+
+      const payload = wrapper.vm.getMessagePayload('It ships today.');
+
+      expect(payload.message).toContain('> Where is my order?');
+      expect(payload.contentAttributes).toEqual({ email_quote_appended: true });
+      wrapper.unmount();
+    });
+
+    it('puts the signature before the appended thread, so the thread still ends the reply', () => {
+      const { wrapper } = mountEmail();
+      wrapper.vm.applySignatureToMessage = text => `${text}\n\n--\nAna`;
+
+      const payload = wrapper.vm.getMessagePayload('It ships today.');
+
+      expect(payload.message.indexOf('Ana')).toBeLessThan(
+        payload.message.indexOf('> Where is my order?')
+      );
+      expect(payload.message.trim().endsWith('> Where is my order?')).toBe(
+        true
+      );
+      expect(payload.contentAttributes).toEqual({ email_quote_appended: true });
+      wrapper.unmount();
+    });
+
+    it('marks the reply as unquoted when the agent removed the thread', () => {
+      const { wrapper } = mountEmail();
+      wrapper.vm.isQuoteRemoved = true;
+
+      const payload = wrapper.vm.getMessagePayload('It ships today.');
+
+      expect(payload.message).toBe('It ships today.');
+      expect(payload.contentAttributes).toEqual({
+        email_quote_appended: false,
+      });
+      wrapper.unmount();
+    });
+
+    it('sends no flag on a private note', async () => {
+      const { wrapper } = mountEmail();
+      wrapper
+        .findComponent({ name: 'ReplyTopPanel' })
+        .vm.$emit('setReplyMode', REPLY_EDITOR_MODES.NOTE);
+      await nextTick();
+
+      const payload = wrapper.vm.getMessagePayload('Internal note');
+
+      expect(payload.contentAttributes).toBeUndefined();
+      wrapper.unmount();
+    });
+  });
+
+  // WhatsApp has no caption on audio: the native connector refuses one, Cloud drops it and
+  // Baileys sends it where WhatsApp ignores it. So the typed text (and the signature) cannot
+  // ride on an audio, and a signature with nothing typed has nowhere to go.
+  describe('audio on WhatsApp', () => {
+    const NATIVE = { channel_type: 'Channel::Whatsapp', provider: 'native' };
+    const GROUP = { ...REPLIABLE, group_type: 'group' };
+    const sign = text => `${text}\n\n--\nAna`;
+    const voiceNote = {
+      resource: { file: { type: 'audio/ogg' } },
+      isVoiceMessage: true,
+    };
+    const audioFile = {
+      resource: { file: { type: 'audio/mpeg' } },
+      isVoiceMessage: false,
+    };
+    const image = {
+      resource: { file: { type: 'image/png' } },
+      isVoiceMessage: false,
+    };
+    const mountSigned = (chat = REPLIABLE) => {
+      const { wrapper } = mountWith({ inbox: NATIVE, chat });
+      wrapper.vm.applySignatureToMessage = sign;
+      return wrapper;
+    };
+
+    it.each([
+      ['a recorded voice note', voiceNote],
+      ['an uploaded audio file', audioFile],
+    ])('sends %s bare and the signed text after it', (_, file) => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [file];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
+
+      expect(parts).toHaveLength(2);
+      expect(parts[0].files).toHaveLength(1);
+      expect(parts[0].message).toBe('');
+      expect(parts[1].files).toBeUndefined();
+      expect(parts[1].message).toBe(sign('Segue o áudio'));
+    });
+
+    it('sends an audio alone when nothing was typed, with no signature-only message', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('');
+
+      expect(parts).toHaveLength(1);
+      expect(parts[0].message).toBe('');
+    });
+
+    it('keeps the signed text as the caption of an image', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [image];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Material');
+
+      expect(parts).toHaveLength(1);
+      expect(parts[0].message).toBe(sign('Material'));
+    });
+
+    // Instagram already sends text apart from every attachment; the audio rule must not
+    // add a second copy of it.
+    it('leaves Instagram with a single text part next to an audio', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::Instagram' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.message = 'Segue o áudio';
+      wrapper.vm.attachedFiles = [audioFile];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
+
+      expect(parts.map(part => part.message)).toEqual(['', 'Segue o áudio']);
+    });
+
+    it('treats blank lines as nothing typed', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('  \n ');
+
+      expect(parts).toHaveLength(1);
+    });
+
+    // Twilio's WhatsApp goes through Meta's official API, like Cloud: no caption on audio.
+    it('splits an audio reply on Twilio WhatsApp too', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::TwilioSms', medium: 'whatsapp' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.applySignatureToMessage = sign;
+      wrapper.vm.attachedFiles = [audioFile];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
+
+      expect(parts.map(part => part.message)).toEqual([
+        '',
+        sign('Segue o áudio'),
+      ]);
+      expect(parts[1].contentAttributes.split_reply.part).toBe(1);
+    });
+
+    // Twilio SMS is not WhatsApp: the reply goes whole, as before.
+    it('leaves a Twilio SMS audio reply whole', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::TwilioSms', medium: 'sms' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.applySignatureToMessage = sign;
+      wrapper.vm.attachedFiles = [audioFile];
+      wrapper.vm.message = 'Segue o áudio';
+      const send = vi.spyOn(wrapper.vm, 'sendMessage').mockResolvedValue();
+
+      wrapper.vm.onSendReply();
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0].message).toBe(sign('Segue o áudio'));
+      expect(send.mock.calls[0][0].files).toHaveLength(1);
+    });
+
+    // Every other channel sends the reply whole (getMessagePayload): audio, text and
+    // signature in one message, as before.
+    it('leaves a Telegram audio reply whole', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::Telegram' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.applySignatureToMessage = sign;
+      wrapper.vm.attachedFiles = [audioFile];
+      wrapper.vm.message = 'Segue o áudio';
+      const send = vi.spyOn(wrapper.vm, 'sendMessage').mockResolvedValue();
+
+      wrapper.vm.onSendReply();
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0].message).toBe(sign('Segue o áudio'));
+      expect(send.mock.calls[0][0].files).toHaveLength(1);
+    });
+
+    // The parts are posted at once; the server holds the text until the audio before it
+    // went out, and it can only tell the parts of this reply apart by the tag.
+    it('tags every part of the reply with its place in it', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [audioFile, voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Áudios');
+
+      const tags = parts.map(part => part.contentAttributes.split_reply);
+      expect(tags.map(({ part, parts: total }) => [part, total])).toEqual([
+        [0, 3],
+        [1, 3],
+        [2, 3],
+      ]);
+      expect(new Set(tags.map(tag => tag.id)).size).toBe(1);
+      expect(tags[0].id).toBeTruthy();
+    });
+
+    it('does not tag a reply that went whole', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [voiceNote];
+      expect(
+        wrapper.vm.getMultipleMessagesPayload('')[0].contentAttributes
+      ).toBeUndefined();
+
+      wrapper.vm.attachedFiles = [image];
+      expect(
+        wrapper.vm.getMultipleMessagesPayload('Material')[0].contentAttributes
+      ).toBeUndefined();
+    });
+
+    it('carries the quoted message on every part of a group reply, and no other number', () => {
+      const wrapper = mountSigned(GROUP);
+      wrapper.vm.inReplyTo = { id: 42 };
+      wrapper.vm.attachedFiles = [audioFile, voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Áudios');
+
+      expect(parts.map(part => part.message)).toEqual(['', '', sign('Áudios')]);
+      parts.forEach(part => {
+        expect(part.sendAsInboxId).toBeUndefined();
+        expect(part.contentAttributes.in_reply_to).toBe(42);
+      });
+    });
+  });
+
+  describe('cancelling a pending Copilot suggestion', () => {
+    it('cancels generation when Escape is pressed', async () => {
+      const { wrapper } = mountWith({ chat: REPLIABLE });
+      await flushPromises();
+      wrapper.vm.copilot.isGenerating.value = true;
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await nextTick();
+
+      expect(wrapper.vm.copilot.isGenerating.value).toBe(false);
+      expect(wrapper.vm.copilot.isActive.value).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('keeps a finished Copilot draft when Escape is pressed', async () => {
+      const { wrapper } = mountWith({ chat: REPLIABLE });
+      await flushPromises();
+      wrapper.vm.copilot.showEditor.value = true;
+      wrapper.vm.copilot.generatedContent.value = 'Ready draft';
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await nextTick();
+
+      expect(wrapper.vm.copilot.showEditor.value).toBe(true);
+      expect(wrapper.vm.copilot.generatedContent.value).toBe('Ready draft');
+      wrapper.unmount();
+    });
+
+    it('cancels an in-flight follow-up without discarding the finished draft', async () => {
+      const { wrapper } = mountWith({ chat: REPLIABLE });
+      await flushPromises();
+      wrapper.vm.copilot.showEditor.value = true;
+      wrapper.vm.copilot.generatedContent.value = 'Ready draft';
+      wrapper.vm.copilot.isGenerating.value = true;
+      wrapper.vm.copilot.isContentReady.value = false;
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await nextTick();
+
+      expect(wrapper.vm.copilot.isGenerating.value).toBe(false);
+      expect(wrapper.vm.copilot.showEditor.value).toBe(true);
+      expect(wrapper.vm.copilot.generatedContent.value).toBe('Ready draft');
+      expect(wrapper.vm.copilot.isContentReady.value).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('does not cancel generation when Escape closes the emoji picker or a modal', async () => {
+      const { wrapper } = mountWith({ chat: REPLIABLE });
+      await flushPromises();
+      wrapper.vm.copilot.isGenerating.value = true;
+      wrapper.vm.showEmojiPicker = true;
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await nextTick();
+
+      expect(wrapper.vm.showEmojiPicker).toBe(false);
+      expect(wrapper.vm.copilot.isGenerating.value).toBe(true);
+
+      const modal = document.createElement('div');
+      modal.className = 'modal-mask';
+      document.body.appendChild(modal);
+      try {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await nextTick();
+        expect(wrapper.vm.copilot.isGenerating.value).toBe(true);
+      } finally {
+        modal.remove();
+      }
+      wrapper.unmount();
+    });
+  });
+
+  describe('canned response files', () => {
+    const pdf = {
+      signed_id: 'signed-pdf',
+      filename: 'guide.pdf',
+      content_type: 'application/pdf',
+      byte_size: 1024,
+      file_url: '/guide.pdf',
+    };
+    const imageUrl =
+      'http://localhost:3000/rails/active_storage/blobs/redirect/signed-image/dashboard.png';
+    const content = `Here is the dashboard\n\n![](${imageUrl})`;
+
+    it('attaches the files of a response picked in the editor', async () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::WebWidget' },
+      });
+      await flushPromises();
+
+      wrapper
+        .findComponent({ name: 'WootMessageEditor' })
+        .vm.$emit('attachCannedFiles', { content, files: [pdf] });
+
+      expect(wrapper.vm.attachedFiles).toEqual([
+        expect.objectContaining({
+          blobSignedId: 'signed-pdf',
+          thumb: '/guide.pdf',
+          resource: pdf,
+        }),
+      ]);
+      wrapper.unmount();
+    });
+
+    it('attaches the images of the text too where the channel cannot show them', async () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::Whatsapp' },
+      });
+      await flushPromises();
+
+      emitter.emit(BUS_EVENTS.ATTACH_CANNED_FILES, { content, files: [pdf] });
+
+      expect(wrapper.vm.attachedFiles.map(file => file.blobSignedId)).toEqual([
+        'signed-image',
+        'signed-pdf',
+      ]);
+      wrapper.unmount();
+    });
+
+    it('has no attachment channel where the conversation cannot take files', async () => {
+      const web = mountWith({ inbox: { channel_type: 'Channel::WebWidget' } });
+      const tiktok = mountWith({
+        inbox: { channel_type: 'Channel::Tiktok' },
+        chat: {
+          additional_attributes: {
+            tiktok_capabilities: { image_send: false },
+          },
+        },
+      });
+      await flushPromises();
+
+      expect(web.wrapper.vm.attachmentChannel).toEqual(
+        expect.objectContaining({ channelType: 'Channel::WebWidget' })
+      );
+      expect(tiktok.wrapper.vm.attachmentChannel).toBeNull();
+      web.wrapper.unmount();
+      tiktok.wrapper.unmount();
+    });
+
+    it('sends an attached file by its signed id when direct uploads are off', async () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::WebWidget' },
+      });
+      await flushPromises();
+
+      emitter.emit(BUS_EVENTS.ATTACH_CANNED_FILES, { content, files: [pdf] });
+
+      expect(wrapper.vm.getMessagePayload('Hello').files).toEqual([
+        'signed-pdf',
+      ]);
+      wrapper.unmount();
+    });
+  });
+
+  describe('inline no-reply note', () => {
+    it('shows the no-reply reason inside the reply box and dismisses it on close', async () => {
+      const { wrapper } = mountWith({ chat: REPLIABLE });
+      await flushPromises();
+
+      wrapper.vm.copilot.noReplyReason.value = 'You already answered.';
+      await nextTick();
+
+      const note = wrapper.find('[data-testid="copilot-no-reply-note"]');
+      expect(note.exists()).toBe(true);
+
+      await note.find('button').trigger('click');
+      await nextTick();
+
+      expect(
+        wrapper.find('[data-testid="copilot-no-reply-note"]').exists()
+      ).toBe(false);
       wrapper.unmount();
     });
   });

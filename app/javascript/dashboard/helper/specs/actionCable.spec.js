@@ -260,6 +260,67 @@ describe('ActionCableConnector - Copilot Tests', () => {
     });
   });
 
+  describe('article.bulk_action_completed', () => {
+    it('tells the article list that the background work is done', () => {
+      actionCable.onReceived({
+        event: 'article.bulk_action_completed',
+        data: { account_id: 1 },
+      });
+
+      expect(emitter.emit).toHaveBeenCalledWith(
+        BUS_EVENTS.ARTICLE_BULK_ACTION_COMPLETED
+      );
+    });
+  });
+
+  describe('notification.created', () => {
+    it('adds the notification to the inbox and hands it to the audio alerts', () => {
+      const data = {
+        account_id: 1,
+        notification: {
+          id: 5,
+          notification_type: 'conversation_assignment',
+          primary_actor: { id: 12 },
+        },
+      };
+      const onNewNotification = vi
+        .spyOn(DashboardAudioNotificationHelper, 'onNewNotification')
+        .mockImplementation(() => {});
+
+      actionCable.onReceived({ event: 'notification.created', data });
+
+      expect(onNewNotification).toHaveBeenCalledWith(data.notification);
+      expect(mockDispatch).toHaveBeenCalledWith(
+        'notifications/addNotification',
+        data
+      );
+    });
+  });
+
+  describe('presence.update', () => {
+    it('updates the work preferences of the current user', () => {
+      const workPreferences = {
+        accepts_conversations: true,
+        accepts_calls: false,
+      };
+
+      actionCable.onReceived({
+        event: 'presence.update',
+        data: {
+          account_id: 1,
+          users: { 1: 'online' },
+          contacts: {},
+          work_preferences: workPreferences,
+        },
+      });
+
+      expect(mockDispatch).toHaveBeenCalledWith(
+        'setCurrentUserWorkPreferences',
+        workPreferences
+      );
+    });
+  });
+
   describe('conversation unread count event handlers', () => {
     it('should register the conversation.unread_count_changed event handler', () => {
       expect(Object.keys(actionCable.events)).toContain(
@@ -440,6 +501,7 @@ describe('ActionCableConnector - Copilot Tests', () => {
         event: 'account.cache_invalidated',
         data: { account_id: 1, cache_keys: cacheKeys },
       });
+      vi.advanceTimersByTime(2500);
 
       expect(mockDispatch).toHaveBeenCalledWith('labels/revalidate', {
         newKey: cacheKeys.label,
@@ -480,6 +542,7 @@ describe('ActionCableConnector - Copilot Tests', () => {
         },
       });
 
+      vi.advanceTimersByTime(5000);
       expect(mockDispatch).not.toHaveBeenCalledWith(
         'conversationUnreadCounts/get'
       );
@@ -562,6 +625,90 @@ describe('ActionCableConnector - Copilot Tests', () => {
     });
   });
 
+  describe('account cache invalidation', () => {
+    const cacheKeys = suffix => ({
+      label: `label-${suffix}`,
+      inbox: `inbox-${suffix}`,
+      team: `team-${suffix}`,
+      canned_response: `canned-${suffix}`,
+    });
+    const invalidate = keys =>
+      actionCable.onReceived({
+        event: 'account.cache_invalidated',
+        data: { account_id: 1, cache_keys: keys },
+      });
+    const calls = action =>
+      mockDispatch.mock.calls.filter(([name]) => name === action);
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      store.$store.getters[
+        'accounts/isFeatureEnabledonAccount'
+      ].mockReturnValue(false);
+    });
+
+    // Every dashboard of the account receives the event at the same moment.
+    it('waits a random share of the window before refetching', () => {
+      mockRetryJitter(0.4);
+
+      invalidate(cacheKeys('a'));
+
+      vi.advanceTimersByTime(1999);
+      expect(mockDispatch).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(calls('inboxes/revalidate')).toEqual([
+        ['inboxes/revalidate', { newKey: 'inbox-a' }],
+      ]);
+      expect(calls('conversationPins/fetch')).toHaveLength(1);
+    });
+
+    it('answers a burst of events once, with the newest keys', () => {
+      mockRetryJitter(1);
+
+      invalidate(cacheKeys('a'));
+      vi.advanceTimersByTime(1000);
+      invalidate(cacheKeys('b'));
+      invalidate(cacheKeys('c'));
+      vi.advanceTimersByTime(4000);
+
+      expect(calls('inboxes/revalidate')).toEqual([
+        ['inboxes/revalidate', { newKey: 'inbox-c' }],
+      ]);
+      expect(calls('labels/revalidate')).toEqual([
+        ['labels/revalidate', { newKey: 'label-c' }],
+      ]);
+      expect(calls('conversationPins/fetch')).toHaveLength(1);
+      expect(calls('revalidateCannedResponses')).toEqual([
+        ['revalidateCannedResponses', { newKey: 'canned-c' }],
+      ]);
+    });
+
+    it('answers an event that arrives after the last refetch', () => {
+      mockRetryJitter(0);
+
+      invalidate(cacheKeys('a'));
+      vi.advanceTimersByTime(0);
+      invalidate(cacheKeys('b'));
+      vi.advanceTimersByTime(0);
+
+      expect(calls('inboxes/revalidate')).toEqual([
+        ['inboxes/revalidate', { newKey: 'inbox-a' }],
+        ['inboxes/revalidate', { newKey: 'inbox-b' }],
+      ]);
+    });
+
+    it('drops a pending refetch when the cable disconnects', () => {
+      mockRetryJitter(1);
+
+      invalidate(cacheKeys('a'));
+      actionCable.disconnect();
+      vi.advanceTimersByTime(5000);
+
+      expect(calls('inboxes/revalidate')).toHaveLength(0);
+    });
+  });
+
   describe('conversation pin event handlers', () => {
     it('dispatches conversationPins/add on conversation.pinned', () => {
       actionCable.onReceived({
@@ -599,10 +746,12 @@ describe('ActionCableConnector - Copilot Tests', () => {
     });
 
     it('refetches the pins when the account cache is invalidated', () => {
+      vi.useFakeTimers();
       actionCable.onReceived({
         event: 'account.cache_invalidated',
         data: { account_id: 1, cache_keys: {} },
       });
+      vi.advanceTimersByTime(5000);
 
       expect(mockDispatch).toHaveBeenCalledWith('conversationPins/fetch');
     });

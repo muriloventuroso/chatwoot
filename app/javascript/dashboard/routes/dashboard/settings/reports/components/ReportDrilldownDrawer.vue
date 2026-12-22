@@ -4,7 +4,7 @@ import { useEventListener } from '@vueuse/core';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { useMapGetter } from 'dashboard/composables/store';
-import { formatTime } from '@chatwoot/utils';
+import { formatDuration } from 'shared/helpers/localizedDate';
 import Button from 'dashboard/components-next/button/Button.vue';
 import Spinner from 'dashboard/components-next/spinner/Spinner.vue';
 import SidePanel from 'dashboard/components-next/side-panel/SidePanel.vue';
@@ -29,6 +29,7 @@ const props = defineProps({
   businessHours: { type: Boolean, default: false },
   bucketValue: { type: Number, default: null },
   isAverageMetric: { type: Boolean, default: false },
+  showNavigation: { type: Boolean, default: true },
   canPrev: { type: Boolean, default: false },
   canNext: { type: Boolean, default: false },
 });
@@ -58,7 +59,7 @@ const bucketValue = computed(() => {
   if (props.bucketValue === null) return '';
 
   return props.isAverageMetric
-    ? formatTime(props.bucketValue)
+    ? formatDuration(props.bucketValue)
     : `${props.bucketValue}`;
 });
 
@@ -153,7 +154,7 @@ const navigate = direction => {
 };
 
 const onKeydown = event => {
-  if (!props.open) return;
+  if (!props.open || !props.showNavigation) return;
 
   if (event.key === 'ArrowLeft') {
     navigate(-1);
@@ -221,6 +222,7 @@ watch(
         @click="viewAllConversations"
       />
       <Button
+        v-if="showNavigation"
         ghost
         slate
         size="sm"
@@ -231,6 +233,7 @@ watch(
         @click="navigate(-1)"
       />
       <Button
+        v-if="showNavigation"
         ghost
         slate
         size="sm"

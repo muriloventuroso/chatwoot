@@ -254,6 +254,15 @@ RSpec.describe Conversation do
                                                                     changed_attributes: changed_attributes, performed_by: nil)
     end
 
+    it 'will run conversation_updated event when auto translate is switched off for the conversation' do
+      conversation.update!(additional_attributes: { 'auto_translate_disabled' => true })
+      changed_attributes = conversation.previous_changes
+
+      expect(Rails.configuration.dispatcher).to have_received(:dispatch)
+        .with(described_class::CONVERSATION_UPDATED, kind_of(Time), conversation: conversation, notifiable_assignee_change: false,
+                                                                    changed_attributes: changed_attributes, performed_by: nil)
+    end
+
     it 'invalidates filtered counts without sending conversation_updated for filtered-only additional_attributes' do
       account.enable_features!(:unread_count_for_filters)
 
@@ -822,17 +831,20 @@ RSpec.describe Conversation do
           assignee: conversation.assigned_entity&.push_event_data,
           assignee_type: conversation.assignee_type,
           team: conversation.team&.push_event_data,
-          hmac_verified: conversation.contact_inbox.hmac_verified
+          hmac_verified: conversation.contact_inbox.hmac_verified,
+          participant_ids: []
         },
         id: conversation.display_id,
         messages: [],
         last_non_activity_message: nil,
         labels: [],
         last_activity_at: conversation.last_activity_at.to_i,
+        last_message_at: nil,
         inbox_id: conversation.inbox_id,
         status: conversation.status,
         contact_inbox: conversation.contact_inbox,
         timestamp: conversation.last_activity_at.to_i,
+        anonymous_caller: false,
         can_reply: true,
         channel: 'Channel::WebWidget',
         snoozed_until: conversation.snoozed_until,
@@ -887,6 +899,13 @@ RSpec.describe Conversation do
 
       expect(conversation.assignee).to eq(agent)
       expect(conversation.ai_assignee).to be_nil
+    end
+
+    it 'starts open, not pending, when created with a human assignee' do
+      agent = create(:user, account: bot_inbox.inbox.account)
+      conversation = create(:conversation, inbox: bot_inbox.inbox, assignee: agent)
+
+      expect(conversation.status).to eq('open')
     end
 
     context 'with campaigns' do
@@ -948,7 +967,7 @@ RSpec.describe Conversation do
 
   describe '#botintegration: when conversation created in inbox with dialogflow integration' do
     let(:inbox) { create(:inbox) }
-    let(:hook) { create(:integrations_hook, :dialogflow, inbox: inbox) }
+    let(:hook) { create(:integrations_hook, :dialogflow, inbox: inbox, account: inbox.account) }
     let(:conversation) { create(:conversation, inbox: hook.inbox) }
 
     it 'returns conversation status as pending' do
@@ -957,6 +976,13 @@ RSpec.describe Conversation do
 
     it 'does not set agent bot ownership' do
       expect(conversation.ai_assignee).to be_nil
+    end
+
+    it 'starts open when created with a human assignee' do
+      agent = create(:user, account: inbox.account)
+      conversation = create(:conversation, inbox: hook.inbox, assignee: agent)
+
+      expect(conversation.status).to eq('open')
     end
   end
 

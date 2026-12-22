@@ -108,9 +108,9 @@ describe('useFileUpload', () => {
     });
 
     const mockBlob = { signed_id: 'test-blob' };
-    DirectUpload.mockImplementation(() => ({
-      create: callback => callback(null, mockBlob),
-    }));
+    DirectUpload.mockImplementation(function MockDirectUpload() {
+      return { create: callback => callback(null, mockBlob) };
+    });
 
     onFileUpload(mockFile);
 
@@ -161,6 +161,29 @@ describe('useFileUpload', () => {
     expect(mockAttachFile).toHaveBeenCalledWith({ file: mockFile });
   });
 
+  it('handles indirect file upload when no conversation is selected', () => {
+    useMapGetter.mockImplementation(getter => {
+      const getterMap = {
+        getCurrentAccountId: { value: '123' },
+        getSelectedChat: { value: {} },
+        'globalConfig/get': {
+          value: { directUploadsEnabled: true, maximumFileUploadSize: 40 },
+        },
+      };
+      return getterMap[getter];
+    });
+
+    const { onFileUpload } = useFileUpload({
+      inbox,
+      attachFile: mockAttachFile,
+    });
+
+    onFileUpload(mockFile);
+
+    expect(DirectUpload).not.toHaveBeenCalled();
+    expect(mockAttachFile).toHaveBeenCalledWith({ file: mockFile });
+  });
+
   it('shows alert when file size exceeds limit', () => {
     checkFileSizeLimit.mockReturnValue(false);
     mockTranslate.mockReturnValue('File size exceeds limit');
@@ -185,9 +208,9 @@ describe('useFileUpload', () => {
       attachFile: mockAttachFile,
     });
 
-    DirectUpload.mockImplementation(() => ({
-      create: cb => cb(null, { signed_id: 'blob' }),
-    }));
+    DirectUpload.mockImplementation(function MockDirectUpload() {
+      return { create: cb => cb(null, { signed_id: 'blob' }) };
+    });
 
     onFileUpload(mockFile);
 
@@ -201,9 +224,9 @@ describe('useFileUpload', () => {
 
   it('handles direct upload errors', () => {
     const mockError = 'Upload failed';
-    DirectUpload.mockImplementation(() => ({
-      create: callback => callback(mockError, null),
-    }));
+    DirectUpload.mockImplementation(function MockDirectUpload() {
+      return { create: callback => callback(mockError, null) };
+    });
 
     const { onFileUpload } = useFileUpload({
       inbox,

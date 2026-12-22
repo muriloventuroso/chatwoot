@@ -104,6 +104,13 @@ class Whatsapp::Providers::BaseService
     end
   end
 
+  # Names the Messaging account to charge when the number has several; empty until a webhook confirms it.
+  # See: https://developers.facebook.com/documentation/business-messaging/whatsapp/account-model-evolution/messaging/
+  def messaging_account_params
+    messaging_account_id = whatsapp_channel.provider_config['messaging_account_id']
+    messaging_account_id.present? ? { messaging_account_id: messaging_account_id } : {}
+  end
+
   def create_buttons(items)
     buttons = []
     items.each do |item|
@@ -139,7 +146,9 @@ class Whatsapp::Providers::BaseService
 
   def create_payload_based_on_items(message)
     items = message.content_attributes['items']
-    if use_list_payload?(items)
+    # A message that names its list button is a list, whatever its size: reply buttons have no
+    # button label and cap titles at 20 characters. The interactive list automation action sets it.
+    if message.content_attributes['button_text'].present? || use_list_payload?(items)
       create_list_payload(message)
     else
       create_button_payload(message)
@@ -164,7 +173,8 @@ class Whatsapp::Providers::BaseService
     rows = create_rows(message.content_attributes['items'])
     section1 = { 'rows' => rows }
     sections = [section1]
-    json_hash = { :button => I18n.t('conversations.messages.whatsapp.list_button_label'), 'sections' => sections }
+    button = message.content_attributes['button_text'].presence || I18n.t('conversations.messages.whatsapp.list_button_label')
+    json_hash = { :button => button, 'sections' => sections }
     create_payload('list', message.outgoing_content, JSON.generate(json_hash))
   end
 
