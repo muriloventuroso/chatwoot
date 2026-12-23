@@ -210,7 +210,10 @@ class Message < ApplicationRecord
   # TODO: Get rid of default scope
   # https://stackoverflow.com/a/1834250/939299
   # if you want to change order, use `reorder`
-  default_scope { order(created_at: :asc) }
+  # A WhatsApp message is dated to when WhatsApp says it was sent (MessageCreationHandler#whatsapp_sent_at),
+  # and WhatsApp stamps whole seconds, so two messages of the same second carry the same created_at.
+  # The id breaks that tie by arrival order, which is what the frontend's insertByTime already does.
+  default_scope { order(created_at: :asc, id: :asc) }
 
   belongs_to :account
   belongs_to :inbox
